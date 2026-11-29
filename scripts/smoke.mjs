@@ -514,8 +514,10 @@ if (fs.existsSync(siteBundle)) {
   probeBody = '<html>content-v2</html>';
   const seen5 = [];
   const poll5 = setInterval(() => {
-    const t = w5.document.querySelector('.ck-toast .ck-msg')?.textContent;
-    if (t && seen5[seen5.length - 1] !== t) seen5.push(t);
+    const b = w5.document.querySelector('.ck-ball');
+    if (!b) return;
+    const t = `${b.dataset.state}:${b.querySelector('.ck-ball-text')?.textContent || ''}`;
+    if (seen5[seen5.length - 1] !== t) seen5.push(t);
   }, 15);
   const checking5 = api5.update.check({ silent: true, force: true });
   let sheetTitle5 = '';
@@ -529,8 +531,16 @@ if (fs.existsSync(siteBundle)) {
     }
   }
   clearInterval(poll5);
-  if (!seen5.some((t) => t.includes('正在下载更新'))) {
-    log.err(`冒烟测试（更新流程）失败：下载期间没有"正在下载更新"提示（看到的：${seen5.join(' | ') || '无'}）`);
+  if (!seen5.some((t) => t.startsWith('busy:'))) {
+    log.err(`冒烟测试（更新流程）失败：下载期间没有出现更新悬浮球（看到的：${seen5.join(' | ') || '无'}）`);
+    process.exit(1);
+  }
+  if (!seen5.some((t) => /busy:(…|续传|\d+%)/.test(t))) {
+    log.err(`冒烟测试（更新流程）失败：悬浮球没有显示进度（看到的：${seen5.join(' | ') || '无'}）`);
+    process.exit(1);
+  }
+  if (!w5.document.querySelector('.ck-ball[data-state="done"]')) {
+    log.err('冒烟测试（更新流程）失败：下载完成后悬浮球没有变成完成态（✓）');
     process.exit(1);
   }
   if (!puts5.length) {
@@ -583,6 +593,10 @@ if (fs.existsSync(siteBundle)) {
   }
   if (w5.localStorage.getItem('ck.remote.etag.index') !== fpBefore5) {
     log.err('冒烟测试（更新流程）失败：只下了一半却写了新指纹（用户会永远看不到新版）');
+    process.exit(1);
+  }
+  if (!w5.document.querySelector('.ck-ball[data-state="error"]')) {
+    log.err('冒烟测试（更新流程）失败：下载失败后悬浮球没有变成失败态');
     process.exit(1);
   }
 
@@ -640,13 +654,17 @@ if (fs.existsSync(siteBundle)) {
   for (let i = 0; i < 60 && w5.document.querySelector('.ck-sheet-title'); i++) {
     await new Promise((r) => setTimeout(r, 25));
   }
+  if (!w5.document.querySelector('.ck-ball[data-state="done"]')) {
+    log.err('冒烟测试（更新流程）失败：续传补齐后悬浮球没有回到完成态');
+    process.exit(1);
+  }
 
   const fatal5 = errs5.join(' ').match(/ReferenceError|TypeError|SyntaxError|is not defined|Cannot read properties/);
   if (fatal5) {
     log.err(`冒烟测试（更新流程）失败：${fatal5[0]} | ${errs5.slice(0, 2).join(' | ')}`);
     process.exit(1);
   }
-  log.ok('冒烟测试通过：更新流程（下载提示 → 下完确认刷新 → 不阻拦页面 → 半截不写指纹）');
+  log.ok('冒烟测试通过：更新流程（悬浮球进度 → 下完确认刷新 → 不阻拦页面 → 半截不写指纹）');
 }
 
 /* ---- 第六阶段：网页下载/导出（a[download] + blob:/data: → 原生落盘；http → 系统下载器） ---- */
@@ -844,6 +862,200 @@ if (fs.existsSync(siteBundle)) {
     process.exit(1);
   }
   log.ok('冒烟测试通过：网页下载（blob 分块落盘 / http 交系统下载器带 cookie / 游离锚点 / 普通链接不误伤）');
+}
+
+/* ---- 第七阶段：更新管理面板（暂停 / 继续 / 自动检查开关 / 点球进面板） ---- */
+{
+  const dom7 = new JSDOM('<!doctype html><html><head></head><body><main>site-page</main></body></html>', {
+    url: 'https://localhost/Cube/',
+    runScripts: 'outside-only',
+    pretendToBeVisual: true,
+  });
+  const w7 = dom7.window;
+  const listeners7 = new Set();
+  const puts7 = [];
+  const worker7 = {
+    postMessage(msg) {
+      if (msg?.type === 'ck-cache-put') puts7.push(msg.pathname || msg.key);
+      setImmediate(() => {
+        for (const l of [...listeners7]) l({ data: { type: 'ck-cache-put-done', pathname: msg?.pathname || msg?.key, key: msg?.key } });
+      });
+    },
+  };
+  Object.defineProperty(w7.navigator, 'serviceWorker', {
+    configurable: true,
+    value: {
+      controller: worker7,
+      ready: Promise.resolve({ active: worker7 }),
+      register: async () => ({ active: worker7, update: async () => {} }),
+      addEventListener: (t, h) => listeners7.add(h),
+      removeEventListener: (t, h) => listeners7.delete(h),
+      getRegistration: async () => ({ unregister: async () => {} }),
+    },
+  });
+  if (typeof w7.AbortSignal?.timeout !== 'function') w7.AbortSignal = AbortSignal;
+  let probe7 = '<html>content-7.1</html>';
+  let fail7 = null;
+  w7.fetch = async (url) => {
+    const u = String(url);
+    if (/\/index\.html(\?|$)/.test(u)) return new Response(probe7, { status: 200, headers: { 'Content-Type': 'text/html' } });
+    if (fail7 && fail7.test(u)) throw new Error('smoke-7-partial');
+    return new Response(u.endsWith('.css') ? 'body{}' : 'void 0;', {
+      status: 200,
+      headers: { 'Content-Type': u.endsWith('.css') ? 'text/css' : 'application/javascript' },
+    });
+  };
+  w7.XMLHttpRequest = function () {
+    return { open() {}, setRequestHeader() {}, abort() {}, send() { setTimeout(() => { if (this.onerror) this.onerror(new Error('off')); }, 0); } };
+  };
+  const errs7 = [];
+  w7.addEventListener('error', (e) => errs7.push(String(e.message || e)));
+  try { w7.eval(fs.readFileSync(bundlePath, 'utf8')); } catch (e) { errs7.push(String(e?.message || e)); }
+  await new Promise((r) => setTimeout(r, 700));
+
+  const api7 = w7.CkApp;
+  const q7 = (sel) => w7.document.querySelector(sel);
+  if (!api7?.update?.panel || !api7.update.pause || !api7.update.resume || !api7.update.setAutoCheck) {
+    log.err('冒烟测试（更新管理）失败：运行时没有暴露 panel / pause / resume / setAutoCheck');
+    process.exit(1);
+  }
+  const waitUntil7 = async (fn, ms = 3000) => {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) { if (fn()) return true; await new Promise((r) => setTimeout(r, 25)); }
+    return fn();
+  };
+
+  // 先写指纹，再造一个"只下了一半"的更新
+  await api7.update.check({ silent: true, force: true });
+  probe7 = '<html>content-7.2</html>';
+  fail7 = /nav\.css/;
+  const partial7 = await api7.update.check({ silent: true, force: true });
+  fail7 = null;
+  if (partial7.status !== 'updated' || partial7.downloaded || !w7.localStorage.getItem('ck.update.progress')) {
+    log.err(`冒烟测试（更新管理）失败：半截更新的前置条件没造出来（${JSON.stringify(partial7)}）`);
+    process.exit(1);
+  }
+
+  // 点悬浮球 → 进更新管理
+  const ball7 = q7('.ck-ball');
+  if (!ball7) {
+    log.err('冒烟测试（更新管理）失败：半截更新没有悬浮球');
+    process.exit(1);
+  }
+  ball7.click();
+  await new Promise((r) => setTimeout(r, 120));
+  if (!q7('.ck-upd')) {
+    log.err('冒烟测试（更新管理）失败：点悬浮球没有打开更新管理面板');
+    process.exit(1);
+  }
+  const panelTitle7 = () => q7('.ck-upd-title')?.textContent || '';
+  if (!/未完成|没有下载完/.test(panelTitle7())) {
+    log.err(`冒烟测试（更新管理）失败：面板没显示下载未完成（实际「${panelTitle7()}」）`);
+    process.exit(1);
+  }
+  if (!q7('.ck-upd[data-state="error"]')) {
+    log.err('冒烟测试（更新管理）失败：面板状态色不是失败态');
+    process.exit(1);
+  }
+
+  // 暂停：落盘、面板/球一起变暂停、之后 check 不能偷偷继续下载
+  api7.update.pause();
+  await new Promise((r) => setTimeout(r, 80));
+  if (w7.localStorage.getItem('ck.update.paused') !== '1' || !api7.update.progress().paused) {
+    log.err('冒烟测试（更新管理）失败：暂停状态没有落盘');
+    process.exit(1);
+  }
+  if (!q7('.ck-ball[data-state="paused"]')) {
+    log.err('冒烟测试（更新管理）失败：暂停后悬浮球没有变成暂停态');
+    process.exit(1);
+  }
+  if (!/已暂停/.test(panelTitle7())) {
+    log.err(`冒烟测试（更新管理）失败：暂停后面板没有原地刷新（实际「${panelTitle7()}」）`);
+    process.exit(1);
+  }
+  const putsBeforePause = puts7.length;
+  const pausedCheck7 = await api7.update.check({ force: true });
+  if (pausedCheck7.status !== 'paused') {
+    log.err(`冒烟测试（更新管理）失败：暂停后 check 仍然开跑（${pausedCheck7.status}）`);
+    process.exit(1);
+  }
+  if (puts7.length !== putsBeforePause) {
+    log.err('冒烟测试（更新管理）失败：暂停后仍在后台下载');
+    process.exit(1);
+  }
+
+  // 点面板里的「继续更新」→ 续传并下完
+  const btnResume7 = [...w7.document.querySelectorAll('.ck-upd-acts button')].find((b) => b.textContent === '继续更新');
+  if (!btnResume7) {
+    log.err('冒烟测试（更新管理）失败：暂停态面板里没有「继续更新」按钮');
+    process.exit(1);
+  }
+  btnResume7.click();
+  const finished7 = await waitUntil7(() => api7.update.progress().phase === 'downloaded', 5000);
+  if (!finished7) {
+    log.err(`冒烟测试（更新管理）失败：点继续后没有下完（phase=${api7.update.progress().phase}）`);
+    process.exit(1);
+  }
+  if (w7.localStorage.getItem('ck.update.paused') !== null) {
+    log.err('冒烟测试（更新管理）失败：继续后暂停标记没有清掉');
+    process.exit(1);
+  }
+  if (!q7('.ck-ball[data-state="done"]')) {
+    log.err('冒烟测试（更新管理）失败：继续下载完成后悬浮球没有回到完成态');
+    process.exit(1);
+  }
+  if (!/已下载完成/.test(panelTitle7())) {
+    log.err(`冒烟测试（更新管理）失败：面板没有刷新成完成态（实际「${panelTitle7()}」）`);
+    process.exit(1);
+  }
+  if (![...w7.document.querySelectorAll('.ck-upd-acts button')].some((b) => b.textContent === '立即刷新' && b.style.display !== 'none')) {
+    log.err('冒烟测试（更新管理）失败：下载完成后没有「立即刷新」按钮');
+    process.exit(1);
+  }
+
+  // 关掉所有抽屉（完成时 updater 会再弹确认刷新框）
+  for (const x of [...w7.document.querySelectorAll('.ck-x')]) x.click();
+  await new Promise((r) => setTimeout(r, 350));
+  if (q7('.ck-overlay')) {
+    log.err('冒烟测试（更新管理）失败：抽屉没有正常关掉');
+    process.exit(1);
+  }
+
+  // 点球重新打开面板；自动检查开关必须落盘
+  q7('.ck-ball').click();
+  await new Promise((r) => setTimeout(r, 120));
+  if (!q7('.ck-upd')) {
+    log.err('冒烟测试（更新管理）失败：再次点球没有打开面板');
+    process.exit(1);
+  }
+  const toggle7 = q7('.ck-toggle');
+  if (!toggle7) {
+    log.err('冒烟测试（更新管理）失败：面板里没有自动检查开关');
+    process.exit(1);
+  }
+  toggle7.click();
+  await new Promise((r) => setTimeout(r, 60));
+  if (w7.localStorage.getItem('ck.update.autocheck') !== '0' || api7.update.progress().autoCheck !== false) {
+    log.err('冒烟测试（更新管理）失败：关掉自动检查没有落盘');
+    process.exit(1);
+  }
+  if (toggle7.dataset.on !== '0') {
+    log.err('冒烟测试（更新管理）失败：开关没有视觉上切到关闭');
+    process.exit(1);
+  }
+  toggle7.click();
+  await new Promise((r) => setTimeout(r, 60));
+  if (w7.localStorage.getItem('ck.update.autocheck') !== null || api7.update.progress().autoCheck !== true) {
+    log.err('冒烟测试（更新管理）失败：重新打开自动检查没有落盘');
+    process.exit(1);
+  }
+
+  const fatal7 = errs7.join(' ').match(/ReferenceError|TypeError|SyntaxError|is not defined|Cannot read properties/);
+  if (fatal7) {
+    log.err(`冒烟测试（更新管理）失败：${fatal7[0]} | ${errs7.slice(0, 2).join(' | ')}`);
+    process.exit(1);
+  }
+  log.ok('冒烟测试通过：更新管理（点球进面板 / 暂停落盘且不再下载 / 继续续传下完 / 自动检查开关）');
 }
 
 process.exit(0);

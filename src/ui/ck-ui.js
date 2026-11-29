@@ -1,6 +1,6 @@
 /**
  * Ckarefulon 壳运行时 —— 轻量 UI 层（无第三方依赖）
- * 提供：Toast / 底部抽屉 / BLE 设备选择器 / 确认框 / 更新浮标 / 启动页驱动
+ * 提供：Toast / 底部抽屉 / BLE 设备选择器 / 确认框 / 更新悬浮球 / 启动页驱动
  * 所有节点都挂在独立的 .ck-root 容器里，z-index 拉满，不污染站点 DOM。
  */
 
@@ -8,6 +8,11 @@ const ROOT_CLASS = 'ck-root';
 let root = null;
 let toastBox = null;
 let badgeEl = null;
+let ballEl = null;
+/** 悬浮球当前状态（重绘/重建节点时要还原） */
+const ballModel = { state: 'busy', ratio: null, indeterminate: true, text: '', onClick: null };
+const BALL_R = 26;
+const BALL_C = 2 * Math.PI * BALL_R;
 
 function el(tag, cls, text) {
   const node = document.createElement(tag);
@@ -323,6 +328,91 @@ function hideBadge() {
 }
 
 /* ------------------------------------------------------------------ *
+ * 更新悬浮球：球边框就是进度环
+ * 状态：busy（转圈/百分比）· done（✓ 可刷新）· paused（Ⅱ）· error（!）
+ * 点击进「更新管理」由调用方通过 onClick 决定。
+ * ------------------------------------------------------------------ */
+function ballEnsure() {
+  mount();
+  // document.write 进站后旧节点已经不在 DOM 里了，必须重建
+  if (ballEl && !ballEl.isConnected) ballEl = null;
+  if (ballEl) return ballEl;
+  const node = el('button', 'ck-ball');
+  node.type = 'button';
+  node.dataset.state = ballModel.state;
+  node.setAttribute('aria-label', '更新状态');
+  node.innerHTML =
+    '<svg class="ck-ball-ring" viewBox="0 0 64 64" aria-hidden="true">' +
+      '<defs><linearGradient id="ckBallGrad" x1="0" y1="0" x2="1" y2="1">' +
+        '<stop offset="0" style="stop-color:var(--ck-purple)"></stop>' +
+        '<stop offset="1" style="stop-color:var(--ck-accent)"></stop>' +
+      '</linearGradient></defs>' +
+      `<circle class="ck-ball-track" cx="32" cy="32" r="${BALL_R}"></circle>` +
+      `<circle class="ck-ball-fill" cx="32" cy="32" r="${BALL_R}"></circle>` +
+    '</svg>' +
+    '<span class="ck-ball-text"></span>';
+  node._fill = node.querySelector('.ck-ball-fill');
+  node._text = node.querySelector('.ck-ball-text');
+  node.addEventListener('click', () => { if (ballModel.onClick) ballModel.onClick(); });
+  ballEl = node;
+  root.appendChild(node);
+  paintBall();
+  requestAnimationFrame(() => node.classList.add('ck-in'));
+  return node;
+}
+
+function paintBall() {
+  const node = ballEl;
+  if (!node) return;
+  node.dataset.state = ballModel.state;
+  node.classList.toggle('ck-ball-indet', ballModel.indeterminate);
+  const fill = node._fill;
+  const text = node._text;
+  if (!fill || !text) return;
+  fill.style.strokeDasharray = ballModel.indeterminate ? '' : String(BALL_C);
+  if (ballModel.indeterminate) {
+    fill.style.strokeDashoffset = '0';
+  } else if (ballModel.ratio != null) {
+    fill.style.strokeDashoffset = String(BALL_C * (1 - ballModel.ratio));
+  }
+  const auto = !ballModel.indeterminate && ballModel.ratio != null
+    ? `${Math.round(ballModel.ratio * 100)}%`
+    : '…';
+  text.textContent = ballModel.text || auto;
+  node.setAttribute('aria-label', `更新 ${text.textContent}`);
+}
+
+function ball({ onClick } = {}) {
+  if (onClick !== undefined) ballModel.onClick = typeof onClick === 'function' ? onClick : null;
+  const node = ballEnsure();
+  return {
+    el: node,
+    show() { ballEnsure().classList.add('ck-in'); return this; },
+    hide() { if (ballEl) ballEl.classList.remove('ck-in'); return this; },
+    visible() { return !!ballEl && ballEl.classList.contains('ck-in'); },
+    setState(state = 'busy') {
+      ballModel.state = state;
+      ballModel.indeterminate = state === 'busy' || state === 'idle';
+      ballModel.text = ({ done: '✓', paused: 'Ⅱ', error: '!', idle: '↻' })[state] || '';
+      if (state === 'done') ballModel.ratio = 1;
+      if (state === 'busy') ballModel.ratio = null;
+      paintBall();
+      return this;
+    },
+    setProgress(ratio, opts = {}) {
+      ballModel.indeterminate = opts.indeterminate === true || ratio == null;
+      ballModel.ratio = ballModel.indeterminate ? null : Math.max(0, Math.min(1, Number(ratio) || 0));
+      ballModel.state = 'busy';
+      ballModel.text = opts.label || '';
+      paintBall();
+      return this;
+    },
+    setLabel(text) { ballModel.text = text || ''; paintBall(); return this; },
+    set onClick(fn) { ballModel.onClick = typeof fn === 'function' ? fn : null; },
+  };
+}
+
+/* ------------------------------------------------------------------ *
  * 启动页（壳 index.html）驱动
  * 页面上存在 .ck-boot 时直接操作它，否则退化为 Toast
  * ------------------------------------------------------------------ */
@@ -406,6 +496,7 @@ export const CkUI = {
   devicePicker,
   badge,
   hideBadge,
+  ball,
   boot,
   el,
 };

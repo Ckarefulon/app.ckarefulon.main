@@ -1,8 +1,9 @@
 /**
  * 内容更新器（SW 直连仓库模式）
  *   · check()：原生 HTTP 探测 /index.html（probe 源优先），ETag/Last-Modified（或正文哈希）变化即有更新
- *   · 有更新：弹「正在下载更新」→ 后台下载全站 → 下完弹确认刷新框
+ *   · 有更新：悬浮球（球边框 = 进度环）显示下载进度 → 后台下载全站 → 下完弹确认刷新框
  *     全程不阻拦页面：页面早就打开了，用户不刷新就继续用旧版
+ *   · 更新管理面板可暂停/继续（进度落盘、只补缺）/切换自动检查/立即刷新
  *   · 离线：继续读本地缓存
  *   · 只在站点页面（bundle 角色）进站后才 init()，壳启动流程绝不等更新检查
  */
@@ -23,6 +24,10 @@ const ETAG_KEY = 'ck.remote.etag.index';
  * 已下载清单：恢复时只补缺；远端又出了更新（tag 变了）才作废旧进度重下。
  */
 const PROG_KEY = 'ck.update.progress';
+/** 用户手动「暂停更新」：落盘，跨页面/重启都保持暂停，直到在更新管理里点继续 */
+const PAUSE_KEY = 'ck.update.paused';
+/** 自动检查更新开关（更新管理里可关）：'0' = 关，其它 = 开 */
+const AUTO_KEY = 'ck.update.autocheck';
 /** 半截下载后的自动重试间隔：不能只等每小时定期检查/网络事件（用户看到的就是"停了没下文"） */
 const RETRY_DELAY_MS = 60000;
 /** `serviceWorker.ready` 在没有活动注册时永远不 resolve（不是 reject），必须自己有超时 */
@@ -45,6 +50,18 @@ function saveProgress(tag, done) {
 }
 function clearProgress() {
   try { localStorage.removeItem(PROG_KEY); } catch (e) { /* noop */ }
+}
+function readPaused() {
+  try { return localStorage.getItem(PAUSE_KEY) === '1'; } catch (e) { return false; }
+}
+function writePaused(v) {
+  try { v ? localStorage.setItem(PAUSE_KEY, '1') : localStorage.removeItem(PAUSE_KEY); } catch (e) { /* noop */ }
+}
+function readAutoCheck() {
+  try { return localStorage.getItem(AUTO_KEY) !== '0'; } catch (e) { return true; }
+}
+function writeAutoCheck(v) {
+  try { v ? localStorage.removeItem(AUTO_KEY) : localStorage.setItem(AUTO_KEY, '0'); } catch (e) { /* noop */ }
 }
 
 export function humanSize(bytes) {
@@ -84,15 +101,33 @@ export function contentTag(text) {
 
 export function createUpdater(meta) {
   const ota = meta.ota || {};
-  const state = { checking: false, lastCheckAt: 0, lastError: null, listeners: new Set() };
+  const state = {
+    checking: false,
+    lastCheckAt: 0,
+    lastError: null,
+    listeners: new Set(),
+    /** idle | checking | downloading | paused | downloaded | failed | error */
+    phase: 'idle',
+    /** { ok, total, ratio } —— ok/total 是"含已下载续传部分"的整体进度 */
+    progress: null,
+    /** 用户手动暂停（落盘）。下载中途暂停会 abort 当前一轮，进度已落盘 */
+    paused: readPaused(),
+    /** 自动检查更新（关掉后只保留手动检查） */
+    autoCheck: readAutoCheck(),
+  };
+  if (state.paused) state.phase = 'paused';
   let retryTimer = null;
+  let autoTimer = null;
+  let pauseController = null;
+  /** 暂停代数：判断"这一轮 check 期间被暂停过"（用户可能已经又点了继续） */
+  let pauseEpoch = 0;
   /**
    * 半截下载后的自动重试（60s）。以前 partial 之后只能等：每小时定期检查 /
    * app 回前台 / 网络事件 —— 用户前台挂着 app 什么都不会发生，表现就是
    * "更一半自动停了"。定时器全局只有一个，check 正在跑时到点也不会并发。
    */
   function scheduleRetry(delayMs = RETRY_DELAY_MS) {
-    if (retryTimer) return;
+    if (retryTimer || state.paused) return;
     try {
       retryTimer = setTimeout(() => {
         retryTimer = null;
@@ -105,6 +140,81 @@ export function createUpdater(meta) {
       try { fn(event, data); } catch (e) { console.error('[ck-update] listener error', e); }
     }
   };
+
+  /* --------------------- 更新管理：进度 / 暂停 / 自动检查 --------------------- */
+
+  function progressInfo() {
+    const p = state.progress;
+    let contentTag = null;
+    try { contentTag = localStorage.getItem(ETAG_KEY); } catch (e) { /* noop */ }
+    return {
+      phase: state.phase,
+      paused: state.paused,
+      autoCheck: state.autoCheck,
+      checking: state.checking,
+      ratio: p && p.ratio != null ? p.ratio : (state.phase === 'downloaded' ? 1 : null),
+      ok: p ? p.ok : 0,
+      total: p ? p.total : 0,
+      lastCheckAt: state.lastCheckAt,
+      lastError: state.lastError ? String(state.lastError?.message || state.lastError) : null,
+      contentTag,
+      pending: !!loadProgress(),
+    };
+  }
+
+  /**
+   * 暂停更新：落盘 + abort 当前一轮下载（已入缓存的进度保留，下次继续）。
+   * 不 abort 的话 precache 的并发池会一直跑到 deadline，用户看到的就是
+   * "点了暂停还在后台下"。
+   */
+  function pause() {
+    if (state.paused) return true;
+    state.paused = true;
+    pauseEpoch += 1;
+    state.phase = 'paused';
+    writePaused(true);
+    try { pauseController?.abort(); } catch (e) { /* noop */ }
+    emit('paused', progressInfo());
+    return true;
+  }
+
+  async function resume() {
+    const wasChecking = state.checking;
+    state.paused = false;
+    writePaused(false);
+    emit('resumed', progressInfo());
+    if (wasChecking) {
+      // 暂停时那一轮正在收尾：等它退出（finally 里会清 checking）再续，别并发
+      scheduleRetry(800);
+      return { status: 'resuming' };
+    }
+    state.phase = 'idle';
+    return check({ force: true, silent: true });
+  }
+
+  function setAutoCheck(on) {
+    state.autoCheck = !!on;
+    writeAutoCheck(state.autoCheck);
+    if (state.autoCheck) startAuto(); else stopAuto();
+    emit('autoCheck', progressInfo());
+    return state.autoCheck;
+  }
+
+  function startAuto() {
+    if (autoTimer || !state.autoCheck) return;
+    const every = Math.max((ota.checkIntervalMinutes ?? 60) * 60 * 1000, 5 * 60 * 1000);
+    try {
+      autoTimer = setInterval(() => {
+        if (state.autoCheck && !state.paused) check({ silent: true, force: true });
+      }, every);
+    } catch (e) { /* noop */ }
+  }
+
+  function stopAuto() {
+    if (!autoTimer) return;
+    clearInterval(autoTimer);
+    autoTimer = null;
+  }
 
   /**
    * 取"当前站点真实有哪文件"。
@@ -190,6 +300,9 @@ export function createUpdater(meta) {
   async function check(options = {}) {
     const { silent = true, force = false } = options;
     if (ota.enabled === false) return { status: 'disabled' };
+    // 用户暂停：不自动开始，也不在切页/回前台时偷偷续传。手动检查也先返回暂停，
+    // 由更新管理里的「继续」来解除（这样按钮语义不会自相矛盾）。
+    if (state.paused) return { status: 'paused' };
     if (state.checking) return { status: 'busy' };
     const intervalMs = (ota.checkIntervalMinutes ?? 60) * 60 * 1000;
     // 有半截没下完的更新时不受节流限制：切页/回前台都应立刻续传，
@@ -198,6 +311,10 @@ export function createUpdater(meta) {
     if (!force && !resumePending && Date.now() - state.lastCheckAt < intervalMs) return { status: 'throttled' };
 
     state.checking = true;
+    state.phase = 'checking';
+    state.lastError = null;
+    const epochAtStart = pauseEpoch;
+    emit('checking', progressInfo());
     const checkStartedAt = Date.now();
     let watchdog = null;
     try {
@@ -213,6 +330,8 @@ export function createUpdater(meta) {
       const net = await Network.getStatus().catch(() => ({ connected: true }));
       if (!net.connected) {
         state.lastCheckAt = Date.now();
+        state.phase = 'idle';
+        state.progress = null;
         if (!silent) CkUI.toast('当前离线：继续使用本地缓存', { type: 'warn' });
         return { status: 'offline' };
       }
@@ -248,12 +367,16 @@ export function createUpdater(meta) {
       if (!prev) {
         try { localStorage.setItem(ETAG_KEY, tag); } catch (e) { /* noop */ }
         clearProgress(); // 指纹都还没有，残留的半截进度必然是旧版本的，作废
+        state.phase = 'idle';
+        state.progress = null;
         emit('upToDate', { first: true });
         if (!silent) CkUI.toast('已是最新版本', { type: 'ok' });
         return { status: 'up-to-date', first: true };
       }
       if (prev === tag) {
         clearProgress(); // 已是最新：残留的进度记录没意义，顺手清掉（免得永远绕过节流）
+        state.phase = 'idle';
+        state.progress = null;
         emit('upToDate', {});
         if (!silent) CkUI.toast('已是最新版本', { type: 'ok' });
         return { status: 'up-to-date' };
@@ -270,6 +393,7 @@ export function createUpdater(meta) {
       if (!worker) {
         // 没有 SW 接管时下载无处可存（会把失败当成功），直接跳过，
         // 等下次检查再试 —— 指纹也不写，保证有网时能重试
+        state.phase = 'idle';
         return { status: 'updated', tag, deferred: true };
       }
 
@@ -284,6 +408,13 @@ export function createUpdater(meta) {
       const listed = await resolveSitePaths(tag);
       const sitePaths = listed.paths.length ? listed.paths : allPaths;
       const vendorAll = sitePaths.length ? (meta.sw?.vendor || []) : [];
+      // 用户可能在拉清单期间点了「暂停」：别再开始下载
+      if (state.paused) {
+        state.phase = 'paused';
+        emit('paused', progressInfo());
+        return { status: 'paused' };
+      }
+      const totalAll = sitePaths.length + vendorAll.length;
       // 清单里已经没有的旧路径：内容已经从站点消失，缓存里的那份是死数据，
       // 交给 SW 删掉（不删的话缓存只增不减，而且用户可能看到已下线的旧页面）
       const gone = listed.paths.length ? diffGone(sitePaths) : [];
@@ -314,8 +445,17 @@ export function createUpdater(meta) {
       const persistOnUnload = () => persist();
       try { window.addEventListener('pagehide', persistOnUnload); } catch (e) { /* noop */ }
 
-      const note = CkUI.toast('正在下载更新…', { type: 'info', timeout: 0 });
-      let lastNote = '';
+      // 悬浮球/更新管理从这里拿到进度；不再用「正在下载更新 x/y」的 toast
+      // （toast 会挡住页面，也不是"正在更新要有显示"要的东西）
+      state.phase = 'downloading';
+      state.progress = {
+        ok: doneOffset,
+        total: totalAll,
+        ratio: totalAll ? doneOffset / totalAll : 0,
+      };
+      emit('progress', progressInfo());
+
+      pauseController = new AbortController();
       const nothingPending = pendingPaths.length + pendingVendor.length === 0;
       let result = null;
       try {
@@ -326,23 +466,44 @@ export function createUpdater(meta) {
             paths: pendingPaths,
             vendor: pendingVendor,
             deadlineMs: 300000,
+            signal: pauseController.signal,
             onPathDone: markDone,
             onProgress: (ok, total) => {
-              const text = `正在下载更新 ${doneOffset + ok}/${doneOffset + total}`;
-              if (text !== lastNote) {
-                lastNote = text;
-                try { note?.update?.(text); } catch (e) { /* noop */ }
-              }
+              const doneOk = doneOffset + ok;
+              const doneTotal = doneOffset + total;
+              state.progress = { ok: doneOk, total: doneTotal, ratio: doneTotal ? doneOk / doneTotal : 0 };
+              emit('progress', progressInfo());
             },
           });
       } catch (e) {
         console.warn('[ck-update] 下载更新失败', e);
         result = null;
       } finally {
+        pauseController = null;
         try { window.removeEventListener('pagehide', persistOnUnload); } catch (e) { /* noop */ }
         if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
       }
-      try { note?.close?.(); } catch (e) { /* noop */ }
+
+      // 暂停是在这一轮下载中途点的：进度已落盘，指纹不写，保留断点等「继续」
+      // 注意不能只看 state.paused：用户可能已经点了「继续」，这一轮是被 abort 掉的，
+      // 必须立刻安排续传（否则要等 60s 自动重试，体验上就是"点了继续没反应"）
+      if (state.paused || pauseEpoch !== epochAtStart) {
+        persist();
+        state.progress = {
+          ok: doneSet.size,
+          total: totalAll,
+          ratio: totalAll ? doneSet.size / totalAll : 0,
+        };
+        if (state.paused) {
+          state.phase = 'paused';
+          emit('paused', progressInfo());
+          return { status: 'paused', resumed: doneOffset };
+        }
+        state.phase = 'failed';
+        emit('downloadFailed', { tag, result });
+        scheduleRetry(500);
+        return { status: 'updated', tag, partial: true, result, resumed: doneOffset };
+      }
 
       // 判定"下完了"：成功的 + 源上已不存在的 = 全部。missing 是**永久性**的
       // （全源 404/410），不这样算的话，站点删掉一个文件就能让指纹永远写不进去。
@@ -365,6 +526,12 @@ export function createUpdater(meta) {
         // 指纹保持旧值；并安排一次自动重试 —— 不能只等每小时定期检查，
         // 否则用户看到的就是"更一半自动停了，没有下文"
         persist();
+        state.phase = 'failed';
+        state.progress = {
+          ok: doneSet.size,
+          total: totalAll,
+          ratio: totalAll ? doneSet.size / totalAll : 0,
+        };
         emit('downloadFailed', { tag, result });
         if (!silent) CkUI.toast('更新没下载完，稍后会自动重试', { type: 'warn' });
         scheduleRetry();
@@ -373,6 +540,8 @@ export function createUpdater(meta) {
 
       clearProgress();
       try { localStorage.setItem(ETAG_KEY, tag); } catch (e) { /* noop */ }
+      state.progress = { ok: totalAll, total: totalAll, ratio: 1 };
+      state.phase = 'downloaded';
       emit('downloaded', { tag });
       // 内容已经落地、指纹已经写好，更新这件事到此结束。下面只是问用户要不要刷新：
       // 等他点按钮的这段时间**不能再算"正在检查"** —— 以前 check() 一直 await 这个框，
@@ -390,6 +559,7 @@ export function createUpdater(meta) {
     } catch (err) {
       state.lastError = err;
       state.lastCheckAt = Date.now();
+      if (!state.paused) state.phase = 'error';
       emit('error', err);
       console.warn('[ck-update] 检查更新失败：', err);
       if (!silent) CkUI.toast(`检查更新失败：${String(err?.message || err)}`, { type: 'error' });
@@ -445,24 +615,32 @@ export function createUpdater(meta) {
   }
 
   function init() {
-    if (ota.checkOnLaunch !== false) setTimeout(() => check({ silent: true }), 2500);
+    // 上次是用户手动暂停：进站就把悬浮球摆成"已暂停"，等用户自己决定继续
+    if (state.paused) emit('paused', progressInfo());
+    if (state.autoCheck && ota.checkOnLaunch !== false) setTimeout(() => check({ silent: true }), 2500);
     if (hasSW()) {
       navigator.serviceWorker.addEventListener('message', (ev) => {
         if (ev.data?.type === 'ck-content-refreshed' && !state.checking) emit('refreshed', ev.data);
       });
     }
     if (ota.checkOnResume !== false) {
-      App.addListener('appStateChange', ({ isActive }) => { if (isActive) check({ silent: true }); }).catch(() => {});
+      App.addListener('appStateChange', ({ isActive }) => {
+        if (isActive && state.autoCheck && !state.paused) check({ silent: true });
+      }).catch(() => {});
     }
-    const every = Math.max((ota.checkIntervalMinutes ?? 60) * 60 * 1000, 5 * 60 * 1000);
-    setInterval(() => check({ silent: true, force: true }), every);
+    startAuto();
     Network.addListener('networkStatusChange', ({ connected }) => {
-      if (connected) check({ silent: true, force: true });
+      if (connected && state.autoCheck && !state.paused) check({ silent: true, force: true });
     }).catch(() => {});
   }
 
   return {
     meta, state, init, check, applyNow, resetToShell, info,
+    /** 更新管理：进度快照 / 暂停 / 继续 / 自动检查开关 */
+    progress: progressInfo,
+    pause,
+    resume,
+    setAutoCheck,
     on: (fn) => { state.listeners.add(fn); return () => state.listeners.delete(fn); },
     cmpVersion, parseVersion,
     platform: Capacitor.getPlatform(),

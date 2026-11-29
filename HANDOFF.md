@@ -51,6 +51,11 @@
   由页面 fetch 出字节后分块（4MB）交给原生 MediaStore（`下载/Ckarefulon/`，10+ 无需权限）；
   **跨域** http(s) 交系统 DownloadManager；服务器 `Content-Disposition` 导航由 MainActivity
   的 DownloadListener 兜底。详见 docs/下载与导出.md
+- `src/ui/ck-ui.js` 的 `ball()` + `src/ui/update-panel.js`：更新悬浮球（**球边框就是
+  SVG 进度环**，状态 busy/done/paused/error）与「更新管理」面板（暂停/继续/重试/
+  立即刷新/检查/自动检查开关）。暂停会 abort `precacheCore`（新增 `opts.signal`）、
+  进度落盘 `ck.update.progress`、暂停标记落盘 `ck.update.paused`（跨页/重启保持），
+  自动检查开关落盘 `ck.update.autocheck`。只在站点页面显示，壳启动页不摆
 - `src/update/updater.js`：更新检查 = 原生 HTTP 取 `<base>/index.html` 的 ETag/Last-Modified 对比
   localStorage；有变化 → 后台整站重新预缓存（**断点续传**：进度存 `ck.update.progress`，
   中断后只补未下完的文件；部分失败 60s 自动重试）→ 全量下完才提示刷新

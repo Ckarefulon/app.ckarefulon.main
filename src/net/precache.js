@@ -237,13 +237,16 @@ export async function precacheCore(swMeta, opts = {}) {
 
   // 并发池：避免上百个请求同时砸向 SW/缓存
   const concurrency = Math.max(1, opts.concurrency ?? 6);
+  const signal = opts.signal || null;
+  const signalAborted = () => !!(signal && signal.aborted);
   let cursor = 0;
   let settledOk = 0;
   let settledMissing = 0;
   let aborted = false;
   const workers = Array.from({ length: Math.min(concurrency, jobs.length) }, async () => {
     while (cursor < jobs.length) {
-      if (aborted) return; // deadline 到点后别再继续抓：否则会和下一轮重试同时下同一批文件
+      // deadline 到点 / 用户点了「暂停」都别再继续抓：否则会和下一轮重试同时下同一批文件
+      if (aborted || signalAborted()) return;
       const job = jobs[cursor++];
       try {
         const r = await job();
@@ -259,7 +262,11 @@ export async function precacheCore(swMeta, opts = {}) {
     Promise.all(workers).then(() => true),
     new Promise((r) => setTimeout(() => r(false), deadline)),
   ]);
-  if (!finished) { aborted = true; errors.push(`deadline:${deadline}ms`); }
+  const abortedBySignal = signalAborted();
+  if (!finished || abortedBySignal) {
+    aborted = true;
+    errors.push(abortedBySignal ? 'aborted' : `deadline:${deadline}ms`);
+  }
   if (typeof opts.onProgress === 'function') opts.onProgress(settledOk, total);
   // missing = 源上已经不存在的文件数。调用方必须把它算进"下完"，
   // 否则一个被删掉的文件就能让整站更新永远停在最后一格。
@@ -270,7 +277,8 @@ export async function precacheCore(swMeta, opts = {}) {
     missingPaths,
     errors: errors.slice(0, 6),
     okPaths,
-    partial: !finished,
+    partial: !finished || abortedBySignal,
+    aborted: abortedBySignal,
   };
 }
 

@@ -6,6 +6,7 @@
 | --- | --- |
 | 打包成 APK | **Capacitor 8** 原生壳（WebView + 6 个原生插件），包名 `app.ckarefulon.main` |
 | 自动更新 | **Service Worker 直连仓库**：网页内容直接从你的 repo 拉取并缓存，push 之后 App 自动拿到新版，**零发布步骤、不用重装 APK** |
+| 更新提示 | 下载时右下角一颗**悬浮球（球边框就是进度环）**，点它进「更新管理」：暂停/继续、立即刷新、自动检查开关 |
 | 离线使用 | 首启缓存落盘（Cache Storage），之后完全离线；CDN 依赖（supabase-js / jszip / tailwind / lucide / ts-fsrs）也一并缓存 |
 | 网页下载/导出 | 站内 `a[download]` / `blob:` / `data:`（如 DarkPDF 导出 PDF）落到手机「下载」目录；同源走页面+离线缓存，跨域走系统下载器 |
 | 内容源 | **jsDelivr（国内快）→ Netlify（自建镜像）** 自动回落；任一可用即可；全不可用时启动页提供"在线模式（Netlify）"按钮 |
@@ -53,7 +54,7 @@ app.ckarefulon.main/             ← 本仓库（壳工程独立成库，不再�
 │   ├── ble/web-bluetooth-polyfill.js   Web Bluetooth → 原生 BLE 桥
 │   ├── net/downloads.js            网页下载/导出 → 原生落盘（blob 分块 / 系统下载器）
 │   ├── update/{updater,bootstrap}.js   OTA 检查/下载/激活/回滚
-│   └── ui/ck-ui.js                     设备选择器 / Toast / 更新浮标
+│   └── ui/{ck-ui,update-panel}.js      设备选择器 / Toast / 更新悬浮球 / 更新管理
 ├── scripts/templates/CkDownloadPlugin.java  下载插件的 Java 模板（patch-android 复制进工程）
 ├── scripts/
 │   ├── build-web.mjs            esbuild 打包运行时（shell / bundle 两种角色）

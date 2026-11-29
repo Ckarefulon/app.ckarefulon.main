@@ -226,6 +226,82 @@
   box-shadow: 0 0 0 4px rgba(36, 240, 234, .16); }
 .ck-badge.ck-busy .ck-dot { animation: ck-pulse 1.2s ease-in-out infinite; }
 
+/* ---------- 更新悬浮球（球边框 = 进度环） ---------- */
+.ck-ball {
+  position: absolute;
+  right: 16px;
+  bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+  width: 60px; height: 60px;
+  padding: 0;
+  display: grid; place-items: center;
+  border-radius: 50%;
+  background: var(--ck-bg);
+  border: 0;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .38);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  pointer-events: auto;
+  transform: translateY(12px) scale(.88);
+  opacity: 0;
+  transition: transform .26s cubic-bezier(.22, 1, .36, 1), opacity .2s ease;
+  z-index: 3;
+}
+.ck-ball.ck-in { transform: none; opacity: 1; }
+.ck-ball-ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.ck-ball-track { fill: none; stroke: rgba(127, 127, 150, .26); stroke-width: 3.5; }
+.ck-ball-fill {
+  fill: none; stroke: url(#ckBallGrad); stroke-width: 3.5; stroke-linecap: round;
+  transition: stroke-dashoffset .28s ease;
+}
+.ck-ball-indet .ck-ball-fill { stroke-dasharray: 40 124; animation: ck-ball-dash 1.15s linear infinite; }
+@keyframes ck-ball-dash { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -164; } }
+.ck-ball-text { position: relative; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ck-ink); }
+.ck-ball[data-state="done"] .ck-ball-fill { stroke: var(--ck-ok); }
+.ck-ball[data-state="done"] .ck-ball-text { color: var(--ck-ok); font-size: 18px; }
+.ck-ball[data-state="paused"] .ck-ball-fill { stroke: var(--ck-warn); }
+.ck-ball[data-state="paused"] .ck-ball-text { color: var(--ck-warn); font-size: 15px; }
+.ck-ball[data-state="error"] .ck-ball-fill { stroke: var(--ck-danger); }
+.ck-ball[data-state="error"] .ck-ball-text { color: var(--ck-danger); font-size: 17px; }
+
+/* ---------- 更新管理面板 ---------- */
+.ck-upd { padding: 16px 18px 10px; }
+.ck-upd-head { display: flex; gap: 10px; align-items: flex-start; }
+.ck-upd-dot {
+  flex: none; width: 10px; height: 10px; margin-top: 4px; border-radius: 50%;
+  background: var(--ck-accent); box-shadow: 0 0 0 4px rgba(36, 240, 234, .14);
+}
+.ck-upd[data-state="done"] .ck-upd-dot { background: var(--ck-ok); box-shadow: 0 0 0 4px rgba(74, 222, 128, .16); }
+.ck-upd[data-state="paused"] .ck-upd-dot { background: var(--ck-warn); box-shadow: 0 0 0 4px rgba(251, 191, 36, .16); }
+.ck-upd[data-state="error"] .ck-upd-dot { background: var(--ck-danger); box-shadow: 0 0 0 4px rgba(255, 107, 122, .16); }
+.ck-upd[data-state="idle"] .ck-upd-dot { background: rgba(127, 127, 150, .6); box-shadow: none; }
+.ck-upd-title { font-size: 15.5px; font-weight: 650; letter-spacing: -.01em; }
+.ck-upd-sub { margin-top: 3px; font-size: 12px; line-height: 1.55; color: var(--ck-muted); word-break: break-word; }
+.ck-upd-prog { margin: 13px 0 2px; }
+.ck-upd-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.ck-upd-acts button { padding: 8px 14px; font-size: 13px; }
+.ck-section { padding: 4px 18px; }
+.ck-row { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid rgba(127, 127, 150, .12); }
+.ck-row:last-child { border-bottom: 0; }
+.ck-row-label { flex: 1; font-size: 13px; min-width: 0; }
+.ck-row-value {
+  flex: none; max-width: 58%; text-align: right;
+  font-size: 11.5px; font-family: var(--ck-mono); color: var(--ck-muted);
+  word-break: break-all;
+}
+.ck-toggle {
+  position: relative; width: 44px; height: 26px; padding: 0;
+  border-radius: 999px; background: rgba(127, 127, 150, .32);
+  transition: background .18s ease; flex: none;
+}
+.ck-toggle::after {
+  content: ''; position: absolute; top: 3px; left: 3px;
+  width: 20px; height: 20px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .28);
+  transition: transform .18s ease;
+}
+.ck-toggle[data-on="1"] { background: linear-gradient(120deg, var(--ck-purple), var(--ck-accent)); }
+.ck-toggle[data-on="1"]::after { transform: translateX(18px); }
+.ck-upd-hint { padding: 4px 18px 14px; font-size: 11.5px; line-height: 1.6; color: var(--ck-subtle); }
+
 /* ---------- 进度条 ---------- */
 .ck-prog { height: 4px; border-radius: 999px; background: rgba(127, 127, 150, .22); overflow: hidden; }
 .ck-prog > i {

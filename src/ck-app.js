@@ -14,6 +14,7 @@ import { installWebBluetoothPolyfill, CkBle } from './ble/web-bluetooth-polyfill
 import { createUpdater, humanSize } from './update/updater.js';
 import { bootstrapShell } from './update/bootstrap.js';
 import { CkUI } from './ui/ck-ui.js';
+import { openUpdatePanel } from './ui/update-panel.js';
 import { fetchSitePath } from './net/precache.js';
 import { installFetchFallback, netDiag, clearNetDiag, probeHosts, blockedHosts as netBlockedHosts } from './net/fetch-fallback.js';
 import { installDownloads, downloadApi } from './net/downloads.js';
@@ -122,6 +123,54 @@ function installNativeFetchBridge() {
   });
 }
 
+/* ------------------------------ 更新悬浮球 ------------------------------ */
+
+/**
+ * 站内更新在后台下载时，右下角一直摆一颗「球边框就是进度环」的悬浮球；
+ * 点它进更新管理（暂停/继续/检查/立即刷新/自动检查开关）。
+ * 不搞一次性 toast：进度要能一直看见，而且点进去还得能操作。
+ */
+function setupUpdateBall(updater) {
+  const ball = CkUI.ball({ onClick: () => openUpdatePanel(updater, META) });
+  // 壳启动页只负责进站（零点几秒）：别在这里摆悬浮球，进站后的站点页面才显示。
+  // 事件监听两个角色都装 —— 测试与手动检查（CkApp.update.check）也能看到球。
+  const initial = updater.progress();
+  if (META.role !== 'shell') {
+    if (initial.paused) {
+      ball.show();
+      ball.setState('paused');
+    } else if (initial.pending) {
+      // 有上次没下完的进度：先摆出来，2.5s 后自动检查会接着下
+      ball.show();
+      ball.setProgress(null, { label: '续传' });
+    }
+  }
+  updater.on((event, data) => {
+    if (event === 'progress') {
+      ball.show();
+      ball.setProgress(data && data.ratio != null ? data.ratio : null);
+    } else if (event === 'paused') {
+      ball.show();
+      ball.setState('paused');
+    } else if (event === 'resumed') {
+      ball.show();
+      ball.setProgress(null);
+    } else if (event === 'downloaded') {
+      ball.show();
+      ball.setState('done');
+    } else if (event === 'downloadFailed' || event === 'error') {
+      ball.show();
+      ball.setState('error');
+    } else if (event === 'upToDate') {
+      // 没有任何未完成的进度时，收起可能残留的错误态
+      setTimeout(() => {
+        const now = updater.progress();
+        if (now.phase === 'idle' && !now.pending) ball.hide();
+      }, 1200);
+    }
+  });
+}
+
 /* ------------------------------ 启动 ------------------------------ */
 
 async function main() {
@@ -140,6 +189,7 @@ async function main() {
   installDownloads();
 
   const updater = createUpdater(META);
+  setupUpdateBall(updater);
 
   const api = {
     meta: META,
@@ -175,6 +225,12 @@ async function main() {
       state: updater.state,
       on: updater.on,
       native: META.nativeVersion,
+      /** 更新管理：进度快照 / 暂停 / 继续 / 自动检查开关 / 弹出面板 */
+      progress: () => updater.progress(),
+      pause: () => updater.pause(),
+      resume: () => updater.resume(),
+      setAutoCheck: (v) => updater.setAutoCheck(v),
+      panel: () => openUpdatePanel(updater, META),
     },
     /** 手动弹出一个“关于 / 更新”面板，站点里可以自行接入（例如 nav 的菜单项） */
     async showAbout() {
