@@ -52,6 +52,12 @@ const neverForLocation = bt.neverForLocation === true;
 const permissionLines = [
   '<uses-permission android:name="android.permission.INTERNET" />',
   '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />',
+  '',
+  '<!-- 网页下载落盘：Android 9 及以下写公共「下载」目录需要它（10+ 走 MediaStore 不需要） -->',
+  '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"\n        android:maxSdkVersion="28" />',
+  '',
+  '<!-- 站内检查到新版本 APK 时引导安装 -->',
+  '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />',
 ];
 
 if (bt.enabled !== false) {
@@ -80,6 +86,12 @@ const permBlock = permissionLines.map((l) => (l ? `    ${l}` : '')).join('\n');
 manifest = manifest.replace(/\n[ \t]*<uses-permission android:name="android\.permission\.INTERNET" \/>\n<\/manifest>/, '\n</manifest>');
 manifest = manifest.replace(/([ \t]*<!-- Permissions -->\n)([\s\S]*?)(<\/manifest>)/, '$1$3');
 manifest = upsertBlock(manifest, 'ck-permissions', permBlock, '</manifest>', { before: true });
+
+// FileProvider 用 Capacitor 工程自带的那个（authority = ${applicationId}.fileprovider，
+// 见 manifest 里的 provider 块）。**不要再插一个同 authority 的 provider**：
+// 两个 provider 作者相同会在 manifest 合并时直接报重复。
+// 我们只接管它的 paths（res/xml/file_paths.xml，见下面第 6 节）。
+manifest = manifest.replace(/\s*<!-- ck-fileprovider:start -->[\s\S]*?<!-- ck-fileprovider:end -->/g, '');
 
 if (!manifest.includes('android:windowSoftInputMode')) {
   manifest = manifest.replace(
@@ -238,6 +250,32 @@ for (const dir of fs.readdirSync(resDir)) {
 }
 log.ok(`splash 变体合并 ${moved} 处`);
 
+/* ============================== 6. 下载插件 + FileProvider ============================== */
+// 网页下载/导出（a[download] / blob: / data:）在 WebView 里不会自己落盘，
+// 由这个本地 Capacitor 插件接管：分块写「下载」目录 + 系统下载器 + 打开文件。
+// 模板放在 scripts/templates/，每次 patch 覆盖进工程（android/ 每次都由这里生成）。
+log.step('生成下载插件（CkDownload）与 FileProvider 配置');
+const pluginTemplate = path.join(ROOT, 'scripts', 'templates', 'CkDownloadPlugin.java');
+if (!fs.existsSync(pluginTemplate)) log.die(`缺少下载插件模板：${pluginTemplate}`);
+const pluginDest = path.join(mainDir, 'java', ...cfg.appId.split('.'), 'CkDownloadPlugin.java');
+write(pluginDest, fs.readFileSync(pluginTemplate, 'utf8'));
+
+// FileProvider（Capacitor 工程自带，authority = ${applicationId}.fileprovider）允许打开的文件位置。
+// 不要放开任意路径：这里只列下载目录与 APK 临时目录。
+write(path.join(mainDir, 'res', 'xml', 'file_paths.xml'), `<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Android 9 及以下保存到公共「下载」目录的文件 -->
+    <external-path name="downloads" path="Download/" />
+    <!-- 没有存储权限时退到的应用专属下载目录 -->
+    <external-files-path name="extfiles" path="Download/" />
+    <!-- 后续 APK 更新的临时下载目录 -->
+    <cache-path name="apk" path="apk/" />
+</paths>
+`);
+// 早先写过的独立 paths 文件（配合已废弃的第二个 provider），删掉免得混淆
+try { fs.rmSync(path.join(mainDir, 'res', 'xml', 'ck_file_paths.xml'), { force: true }); } catch (e) { /* noop */ }
+log.ok(`插件 ${path.relative(ROOT, pluginDest)}，打开文件走 ${cfg.appId}.fileprovider`);
+
 /* ============================== 7. MainActivity：只在版本变化时清旧 SW 注册 ============================== */
 // 覆盖安装会保留 WebView 数据（含旧 SW）。旧 SW 若无兜底逻辑会把文档请求直接搞成 ERR_FAILED，
 // 且新页面脚本无法运行去自救 —— 所以**版本变化时**清掉 SW 的注册表/脚本缓存（壳会立刻重新注册）。
@@ -253,6 +291,7 @@ import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.WebView;
 
 import java.io.File;
 
@@ -265,9 +304,33 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        // 本地插件必须在 super.onCreate() 前注册（bridge 在 super 里创建）
+        registerPlugin(CkDownloadPlugin.class);
         resetWebRuntimeIfUpgraded();
         super.onCreate(savedInstanceState);
         applySystemBarInsets();
+        installDownloadListener();
+    }
+
+    /**
+     * 网页里"服务器直接给 Content-Disposition"的导航下载（JS 拦不到的路径）：
+     * WebView 自己没有下载器，不设这个监听器就静默失败。交给系统 DownloadManager，
+     * 通知栏有进度；其余 a[download] / blob: 由注入的运行时接管。
+     */
+    private void installDownloadListener() {
+        try {
+            WebView web = bridge == null ? null : bridge.getWebView();
+            if (web == null) return;
+            web.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
+                try {
+                    CkDownloadPlugin.handleNavigationDownload(
+                            getApplicationContext(), web, url, userAgent, contentDisposition, mimeType, contentLength);
+                } catch (Throwable ignored) {
+                    // 下载兜底失败不能影响页面本身
+                }
+            });
+        } catch (Throwable ignored) {
+        }
     }
 
     /**

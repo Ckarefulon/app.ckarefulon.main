@@ -16,6 +16,7 @@ import { bootstrapShell } from './update/bootstrap.js';
 import { CkUI } from './ui/ck-ui.js';
 import { fetchSitePath } from './net/precache.js';
 import { installFetchFallback, netDiag, clearNetDiag, probeHosts, blockedHosts as netBlockedHosts } from './net/fetch-fallback.js';
+import { installDownloads, downloadApi } from './net/downloads.js';
 
 const META = typeof __CK_META__ !== 'undefined' ? __CK_META__ : { role: 'bundle', ota: {} };
 const isNative = Capacitor.isNativePlatform();
@@ -135,6 +136,8 @@ async function main() {
   syncStatusBar();
   bindBackButton();
   installNativeFetchBridge();
+  // 网页下载/导出：接管 a[download] / blob: / data:，落到手机「下载」目录
+  installDownloads();
 
   const updater = createUpdater(META);
 
@@ -155,6 +158,14 @@ async function main() {
       probe: (urls) => probeHosts(urls),
       blocked: netBlockedHosts,
     },
+    /**
+     * 网页下载：站点里 a[download] 的点击运行时已经自动接管；
+     * 站点自己拼 Blob / objectURL 的，也可以直接调这几个方法。
+     *   CkApp.download.save(blob, { name, mime })
+     *   CkApp.download.saveUrl('blob:…', { name })
+     *   CkApp.download.url('https://…', { name, mime })
+     */
+    download: downloadApi,
     update: {
       check: (opts) => updater.check(Object.assign({ silent: false }, opts)),
       checkSilent: () => updater.check({ silent: true }),

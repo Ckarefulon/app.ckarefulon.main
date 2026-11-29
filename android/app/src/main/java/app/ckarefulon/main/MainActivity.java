@@ -4,6 +4,7 @@ import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.WebView;
 
 import java.io.File;
 
@@ -16,9 +17,33 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        // 本地插件必须在 super.onCreate() 前注册（bridge 在 super 里创建）
+        registerPlugin(CkDownloadPlugin.class);
         resetWebRuntimeIfUpgraded();
         super.onCreate(savedInstanceState);
         applySystemBarInsets();
+        installDownloadListener();
+    }
+
+    /**
+     * 网页里"服务器直接给 Content-Disposition"的导航下载（JS 拦不到的路径）：
+     * WebView 自己没有下载器，不设这个监听器就静默失败。交给系统 DownloadManager，
+     * 通知栏有进度；其余 a[download] / blob: 由注入的运行时接管。
+     */
+    private void installDownloadListener() {
+        try {
+            WebView web = bridge == null ? null : bridge.getWebView();
+            if (web == null) return;
+            web.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
+                try {
+                    CkDownloadPlugin.handleNavigationDownload(
+                            getApplicationContext(), web, url, userAgent, contentDisposition, mimeType, contentLength);
+                } catch (Throwable ignored) {
+                    // 下载兜底失败不能影响页面本身
+                }
+            });
+        } catch (Throwable ignored) {
+        }
     }
 
     /**

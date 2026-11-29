@@ -46,6 +46,11 @@
     后台并发池(4)预缓存全站（清单构建时嵌入 `SW_META.allPaths`）
 - `src/ble/web-bluetooth-polyfill.js`：Web Bluetooth → `@capacitor-community/bluetooth-le` 原生桥
   （站点魔方代码零修改；requestDevice 自绘选择器、watchAdvertisements 用扫描模拟、manufacturerData Map）
+- `src/net/downloads.js` + `CkDownloadPlugin`：网页下载/导出接管。WebView 没有下载器，
+  `a[download]` / `blob:` / `data:` 本来是静默失败的。现在：blob/data 与**同源** http(s)
+  由页面 fetch 出字节后分块（4MB）交给原生 MediaStore（`下载/Ckarefulon/`，10+ 无需权限）；
+  **跨域** http(s) 交系统 DownloadManager；服务器 `Content-Disposition` 导航由 MainActivity
+  的 DownloadListener 兜底。详见 docs/下载与导出.md
 - `src/update/updater.js`：更新检查 = 原生 HTTP 取 `<base>/index.html` 的 ETag/Last-Modified 对比
   localStorage；有变化 → 后台整站重新预缓存（**断点续传**：进度存 `ck.update.progress`，
   中断后只补未下完的文件；部分失败 60s 自动重试）→ 全量下完才提示刷新
@@ -312,6 +317,16 @@ onlineFallbacks（在线模式按钮）、签名信息。`scripts/write-config.m
   见 §3「环境注意」），那份备份随之失联 —— 不影响：它里面带的正是**已作废**的旧证书。
   ⚠️ 其它机器上的旧克隆会与远端冲突，用 `git fetch origin && git reset --hard origin/master`
   或直接重新克隆。
+- **网页下载在 WebView 里从来不会「自己好」（2026-11 加）**：`a[download]` / `blob:` /
+  `data:` 点击在 Android WebView 里是**静默失败**（没有下载器，也交不到 DownloadManager）。
+  修法见 docs/下载与导出.md。三条改动时别踩的：
+  ① **同源相对路径不能交 DownloadManager**：站点跑在 WebView 的 `http://localhost`
+  （asset loader / SW），系统下载器不在 WebView 里，连不上 → 必须页面 fetch 后落盘；
+  ② **不要另插 FileProvider**：Capacitor 工程自带的那个 authority 就是
+  `${applicationId}.fileprovider`，再加一个同 authority 的 provider 会在 manifest 合并时报重复。
+  只接管它的 `res/xml/file_paths.xml`（只开放 `Download/` 与 `cache/apk/`）；
+  ③ **传送字节必须分块**：整段 base64 会把内存峰值放大数倍，低端机 OOM。
+  改这块跑 `npm run smoke` 第六阶段（blob 分块 / 跨域交下载器 / 同源页面取 / 游离锚点 / 普通链接不误伤）
 - **蓝牙「一直开着」仍报「蓝牙未就绪」（2026-09 修，真机回执 126，127 修复）**：
   126 把「开关状态」的读取改成 `waitEnabled()` 轮询，方向对，但**读错了字段**——
   `@capacitor-community/bluetooth-le` 的原生插件层 `BluetoothLe.isEnabled()` 返回

@@ -649,4 +649,201 @@ if (fs.existsSync(siteBundle)) {
   log.ok('冒烟测试通过：更新流程（下载提示 → 下完确认刷新 → 不阻拦页面 → 半截不写指纹）');
 }
 
+/* ---- 第六阶段：网页下载/导出（a[download] + blob:/data: → 原生落盘；http → 系统下载器） ---- */
+// 站点里的导出按钮（DarkPDF 等）在 WebView 里点了本来是静默失败。运行时要接管：
+// ① blob: 交给分块保存；② http(s) + download 交给 DownloadManager；③ 明显不是下载的链接不碰。
+{
+  const dom6 = new JSDOM(`<!doctype html><html><head></head><body>
+    <a id="pdf" download="报告.pdf" href="blob:https://localhost/9f8e">导出 PDF</a>
+    <a id="zip" download="数据.zip" href="https://cdn.example.com/files/data.zip">下载数据（跨域）</a>
+    <a id="local" download href="/exports/local.pdf">下载到本地（同源）</a>
+    <a id="plain" href="/Cube/">普通链接</a>
+  </body></html>`, {
+    url: 'https://localhost/Cube/',
+    runScripts: 'outside-only',
+    pretendToBeVisual: true,
+  });
+  const w6 = dom6.window;
+  const calls6 = [];
+  const chunks6 = [];
+  const pluginMethods = ['saveBegin', 'saveChunk', 'saveEnd', 'saveAbort', 'enqueue', 'status', 'open'];
+  // Capacitor 的平台判定看的是全局 `window.androidBridge`（原生注入的 JS 对象），
+  // 不是 window.Capacitor.androidBridge —— 少写这个会让 isNativePlatform() 一直是 false。
+  w6.androidBridge = {};
+  w6.Capacitor = {
+    platform: 'android',
+    PluginHeaders: [{
+      name: 'CkDownload',
+      methods: pluginMethods.map((name) => ({ name, rtype: 'promise' })),
+    }],
+    nativePromise(plugin, method, options) {
+      calls6.push({ plugin, method, options });
+      if (method === 'saveBegin') return Promise.resolve({ id: `sink-${calls6.length}` });
+      if (method === 'saveChunk') { chunks6.push(options.base64); return Promise.resolve({}); }
+      if (method === 'saveEnd') return Promise.resolve({ uri: 'content://media/external/downloads/42', name: options?.name || 'x' });
+      if (method === 'enqueue') return Promise.resolve({ id: 7 });
+      if (method === 'status') {
+        return Promise.resolve({ state: 'successful', bytes: 10, total: 10, uri: 'content://media/external/downloads/7', name: '数据.zip', mime: 'application/zip' });
+      }
+      return Promise.resolve({});
+    },
+    nativeCallback: () => 'cb-1',
+  };
+  // blob: URL 在真机里能被 fetch；jsdom 没有 blob URL 实现，这里直接给字节
+  const payload6 = 'PDF-BYTES-测试';
+  w6.fetch = async (u) => {
+    const s = String(u);
+    if (s.startsWith('blob:')) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/pdf' },
+        arrayBuffer: async () => new TextEncoder().encode(payload6).buffer,
+      };
+    }
+    if (s.endsWith('/exports/local.pdf')) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/pdf' },
+        arrayBuffer: async () => new TextEncoder().encode('LOCAL-PDF').buffer,
+      };
+    }
+    throw new Error('smoke-offline-stub');
+  };
+  w6.XMLHttpRequest = function () {
+    return { open() {}, setRequestHeader() {}, abort() {}, send() { setTimeout(() => { if (this.onerror) this.onerror(new Error('off')); }, 0); } };
+  };
+  try { w6.document.cookie = 'sid=smoke'; } catch (e) { /* jsdom 可能不允许 */ }
+
+  const errs6 = [];
+  w6.addEventListener('error', (e) => errs6.push(String(e.message || e)));
+  try { w6.eval(fs.readFileSync(bundlePath, 'utf8')); } catch (e) { errs6.push(String(e?.message || e)); }
+  await new Promise((r) => setTimeout(r, 800));
+
+  const waitFor = async (fn, ms = 3000) => {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) {
+      if (fn()) return true;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    return fn();
+  };
+  const toastTexts = () => [...w6.document.querySelectorAll('.ck-toast .ck-msg')].map((n) => n.textContent).join(' | ');
+
+  // ① blob: + download → 分块保存，字节一致
+  const pdf = w6.document.getElementById('pdf');
+  const notCancelled = pdf.dispatchEvent(new w6.MouseEvent('click', { bubbles: true, cancelable: true }));
+  if (notCancelled) {
+    log.err('冒烟测试（网页下载）失败：带 download 的 blob: 链接没有被拦下（WebView 里会静默失败）');
+    process.exit(1);
+  }
+  const savedBlob = await waitFor(() => calls6.some((c) => c.method === 'saveEnd'));
+  if (!savedBlob) {
+    log.err(`冒烟测试（网页下载）失败：blob: 链接没有走保存链（调用：${calls6.map((c) => c.method).join('/') || '无'}）`);
+    process.exit(1);
+  }
+  const begin = calls6.find((c) => c.method === 'saveBegin');
+  if (!begin || begin.options?.name !== '报告.pdf') {
+    log.err(`冒烟测试（网页下载）失败：保存文件名没取 a[download]（实际：${JSON.stringify(begin?.options)}）`);
+    process.exit(1);
+  }
+  if (!chunks6.length) {
+    log.err('冒烟测试（网页下载）失败：没有任何数据分块传给原生');
+    process.exit(1);
+  }
+  const roundtrip = Buffer.from(chunks6.join(''), 'base64').toString('utf8');
+  if (roundtrip !== payload6) {
+    log.err(`冒烟测试（网页下载）失败：分块拼回来的字节不一致（期望 ${payload6}，实际 ${roundtrip}）`);
+    process.exit(1);
+  }
+  if (!toastTexts().includes('已保存到「下载」')) {
+    log.err(`冒烟测试（网页下载）失败：保存完成没有提示用户（toast：${toastTexts() || '无'}）`);
+    process.exit(1);
+  }
+
+  // ② 跨域绝对地址 + download → 交给系统下载器；完成后提示「打开」
+  calls6.length = 0;
+  chunks6.length = 0;
+  const zip = w6.document.getElementById('zip');
+  const notCancelled2 = zip.dispatchEvent(new w6.MouseEvent('click', { bubbles: true, cancelable: true }));
+  if (notCancelled2) {
+    log.err('冒烟测试（网页下载）失败：跨域下载链接没有被拦下');
+    process.exit(1);
+  }
+  const enqueued = await waitFor(() => calls6.some((c) => c.method === 'enqueue'));
+  if (!enqueued) {
+    log.err(`冒烟测试（网页下载）失败：跨域 http 下载没有交给系统下载器（调用：${calls6.map((c) => c.method).join('/') || '无'}）`);
+    process.exit(1);
+  }
+  const enq = calls6.find((c) => c.method === 'enqueue');
+  if (enq.options?.url !== 'https://cdn.example.com/files/data.zip' || enq.options?.name !== '数据.zip') {
+    log.err(`冒烟测试（网页下载）失败：交给系统下载器的地址/名字不对（实际：${JSON.stringify(enq.options)}）`);
+    process.exit(1);
+  }
+  if (!String(enq.options?.cookie || '').includes('sid=smoke')) {
+    log.err(`冒烟测试（网页下载）失败：没有把站点 cookie 带给系统下载器（需要登录的下载会 403）`);
+    process.exit(1);
+  }
+  const doneToast = await waitFor(() => toastTexts().includes('已保存到「下载」：数据.zip'));
+  if (!doneToast) {
+    log.err(`冒烟测试（网页下载）失败：系统下载完成后没有提示（toast：${toastTexts() || '无'}）`);
+    process.exit(1);
+  }
+  if (![...w6.document.querySelectorAll('.ck-toast button')].some((b) => b.textContent === '打开')) {
+    log.err('冒烟测试（网页下载）失败：下载完成提示里没有「打开」按钮');
+    process.exit(1);
+  }
+
+  // ②b 同源（相对路径）下载：http://localhost 是 WebView 的本地服务，
+  //     系统下载器根本连不上，必须由页面 fetch 后落盘；名字从 URL 推出来
+  calls6.length = 0;
+  chunks6.length = 0;
+  const local = w6.document.getElementById('local');
+  local.dispatchEvent(new w6.MouseEvent('click', { bubbles: true, cancelable: true }));
+  const savedLocal = await waitFor(() => calls6.some((c) => c.method === 'saveEnd'));
+  if (!savedLocal || calls6.some((c) => c.method === 'enqueue')) {
+    log.err(`冒烟测试（网页下载）失败：同源下载不该交给系统下载器（调用：${calls6.map((c) => c.method).join('/') || '无'}）`);
+    process.exit(1);
+  }
+  const localName = calls6.find((c) => c.method === 'saveBegin')?.options?.name;
+  if (localName !== 'local.pdf') {
+    log.err(`冒烟测试（网页下载）失败：同源下载没从 URL 推出文件名（实际：${localName}）`);
+    process.exit(1);
+  }
+  if (Buffer.from(chunks6.join(''), 'base64').toString('utf8') !== 'LOCAL-PDF') {
+    log.err('冒烟测试（网页下载）失败：同源下载的字节不一致');
+    process.exit(1);
+  }
+
+  // ③ 游离 <a>.click()（DarkPDF 就是这么导出的）也要接管
+  calls6.length = 0;
+  chunks6.length = 0;
+  const free = w6.document.createElement('a');
+  free.setAttribute('download', '离线导出.bin');
+  free.setAttribute('href', 'blob:https://localhost/free');
+  free.click();
+  const savedFree = await waitFor(() => calls6.some((c) => c.method === 'saveEnd'));
+  if (!savedFree || calls6.find((c) => c.method === 'saveBegin')?.options?.name !== '离线导出.bin') {
+    log.err('冒烟测试（网页下载）失败：游离锚点的 .click() 没有被接管（站点导出 PDF 走的就是这条路）');
+    process.exit(1);
+  }
+
+  // ④ 普通导航链接不能被当成下载
+  calls6.length = 0;
+  w6.document.getElementById('plain').dispatchEvent(new w6.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await new Promise((r) => setTimeout(r, 150));
+  if (calls6.length) {
+    log.err(`冒烟测试（网页下载）失败：普通导航链接被误拦了（调用：${calls6.map((c) => c.method).join('/')}）`);
+    process.exit(1);
+  }
+
+  const fatal6 = errs6.join(' ').match(/ReferenceError|TypeError|SyntaxError|is not defined|Cannot read properties/);
+  if (fatal6) {
+    log.err(`冒烟测试（网页下载）失败：${fatal6[0]} | ${errs6.slice(0, 2).join(' | ')}`);
+    process.exit(1);
+  }
+  log.ok('冒烟测试通过：网页下载（blob 分块落盘 / http 交系统下载器带 cookie / 游离锚点 / 普通链接不误伤）');
+}
+
 process.exit(0);

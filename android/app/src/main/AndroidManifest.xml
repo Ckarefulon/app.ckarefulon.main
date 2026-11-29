@@ -29,12 +29,20 @@
             android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
         </provider>
+
     </application>
 
     <!-- Permissions -->
 <!-- ck-permissions:start -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- 网页下载落盘：Android 9 及以下写公共「下载」目录需要它（10+ 走 MediaStore 不需要） -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+
+    <!-- 站内检查到新版本 APK 时引导安装 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- 蓝牙 BLE（智能魔方等设备）：Android 12 / API 31+ -->
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
