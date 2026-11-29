@@ -19,6 +19,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         // 本地插件必须在 super.onCreate() 前注册（bridge 在 super 里创建）
         registerPlugin(CkDownloadPlugin.class);
+        registerPlugin(CkApkPlugin.class);
         resetWebRuntimeIfUpgraded();
         super.onCreate(savedInstanceState);
         applySystemBarInsets();

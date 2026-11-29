@@ -261,6 +261,8 @@
 .ck-ball[data-state="paused"] .ck-ball-text { color: var(--ck-warn); font-size: 15px; }
 .ck-ball[data-state="error"] .ck-ball-fill { stroke: var(--ck-danger); }
 .ck-ball[data-state="error"] .ck-ball-text { color: var(--ck-danger); font-size: 17px; }
+.ck-ball[data-state="update"] .ck-ball-fill { stroke: var(--ck-accent); }
+.ck-ball[data-state="update"] .ck-ball-text { color: var(--ck-accent); font-size: 18px; }
 
 /* ---------- 更新管理面板 ---------- */
 .ck-upd { padding: 16px 18px 10px; }
@@ -300,6 +302,8 @@
 }
 .ck-toggle[data-on="1"] { background: linear-gradient(120deg, var(--ck-purple), var(--ck-accent)); }
 .ck-toggle[data-on="1"]::after { transform: translateX(18px); }
+.ck-upd-apk { border-top: 1px solid var(--ck-border); margin-top: 2px; }
+.ck-upd[data-state="available"] .ck-upd-dot { background: var(--ck-accent); box-shadow: 0 0 0 4px rgba(36, 240, 234, .16); }
 .ck-upd-hint { padding: 4px 18px 14px; font-size: 11.5px; line-height: 1.6; color: var(--ck-subtle); }
 
 /* ---------- 进度条 ---------- */

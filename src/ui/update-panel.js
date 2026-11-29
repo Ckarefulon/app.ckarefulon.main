@@ -22,6 +22,13 @@ function fmtWhen(ts) {
   return `${d.getMonth() + 1}-${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+function fmtBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
 function statusView(st) {
   if (st.paused) {
     return {
@@ -68,11 +75,50 @@ function infoRow(label) {
   return { row, val };
 }
 
+function apkView(st) {
+  if (!st) return null;
+  if (st.phase === 'checking') return { state: 'busy', title: '正在检查客户端更新…', sub: '', indet: true };
+  if (st.phase === 'downloading') {
+    const p = st.progress || {};
+    const pct = p.ratio != null ? Math.round(p.ratio * 100) : null;
+    const parts = [];
+    if (p.bytes) parts.push(`${fmtBytes(p.bytes)}${p.total > 0 ? ` / ${fmtBytes(p.total)}` : ''}`);
+    if (p.speed) parts.push(`${fmtBytes(p.speed)}/s`);
+    if (p.sourceCount > 1) parts.push(`源 ${p.sourceIndex || 1}/${p.sourceCount}`);
+    return {
+      state: 'busy',
+      title: `正在下载安装包${pct != null ? ` ${pct}%` : ''}`,
+      sub: parts.join(' · '),
+      ratio: p.ratio,
+    };
+  }
+  if (st.phase === 'downloaded') {
+    return {
+      state: 'done',
+      title: '安装包已下载完成',
+      sub: `${st.downloaded?.versionName || ''} (${st.downloaded?.versionCode || ''}) · ${fmtBytes(st.downloaded?.bytes)}；点「安装」交给系统`,
+      ratio: 1,
+    };
+  }
+  if (st.phase === 'error') {
+    return { state: 'error', title: '客户端更新失败', sub: st.error || '可点「检查客户端更新」重试' };
+  }
+  if (st.available) {
+    return {
+      state: 'available',
+      title: `发现新版本 ${st.manifest?.versionName || ''} (${st.manifest?.versionCode || ''})`,
+      sub: `安装包 ${fmtBytes(st.manifest?.size)}，下载后再安装`,
+    };
+  }
+  return { state: 'idle', title: '客户端已是最新', sub: `当前 ${st.currentVersion} (${st.currentBuild})` };
+}
+
 /**
  * @param {object} updater createUpdater() 的返回值
  * @param {object} meta 运行时的 __CK_META__（取客户端版本号）
+ * @param {object|null} apk createApkUpdater() 的返回值（非原生壳时为空）
  */
-export function openUpdatePanel(updater, meta = {}) {
+export function openUpdatePanel(updater, meta = {}, apk = null) {
   if (!updater || typeof updater.progress !== 'function') {
     CkUI.toast('更新模块还没就绪', { type: 'warn' });
     return null;
@@ -80,10 +126,14 @@ export function openUpdatePanel(updater, meta = {}) {
   // 面板已经开着（连点悬浮球）就别叠第二个
   if (typeof document !== 'undefined' && document.querySelector('.ck-overlay .ck-upd')) return null;
   let off = null;
+  let offApk = null;
   const s = CkUI.sheet({
     title: '更新管理',
     subtitle: '站点内容与 App 客户端',
-    onClose: () => { try { off?.(); } catch (e) { /* noop */ } },
+    onClose: () => {
+      try { off?.(); } catch (e) { /* noop */ }
+      try { offApk?.(); } catch (e) { /* noop */ }
+    },
   });
 
   /* ---- 状态卡 ---- */
@@ -124,6 +174,66 @@ export function openUpdatePanel(updater, meta = {}) {
   const hint = CkUI.el('div', 'ck-upd-hint');
   hint.textContent = '更新在后台下载，不阻塞当前页面；暂停后进度会保留，下次「继续更新」只补未下载的文件。';
   s.body.appendChild(hint);
+
+  /* ---- App 客户端（APK）更新 ---- */
+  // 原生层变化（插件/权限/壳 JS）只能换 APK；清单与安装包都是多源，
+  // 下载进度与内容更新共用悬浮球。
+  let apkCard = null;
+  let apkTitle = null;
+  let apkSub = null;
+  let apkProg = null;
+  let apkFill = null;
+  let btnApkCheck = null;
+  let btnApkDownload = null;
+  let btnApkCancel = null;
+  let btnApkInstall = null;
+  let btnApkSettings = null;
+  let btnApkBrowser = null;
+  if (apk && apk.enabled) {
+    apkCard = CkUI.el('div', 'ck-upd ck-upd-apk');
+    const apkHead = CkUI.el('div', 'ck-upd-head');
+    const apkDot = CkUI.el('span', 'ck-upd-dot');
+    const apkHeadText = CkUI.el('div');
+    apkHeadText.style.minWidth = '0';
+    apkTitle = CkUI.el('div', 'ck-upd-title');
+    apkSub = CkUI.el('div', 'ck-upd-sub');
+    apkHeadText.append(apkTitle, apkSub);
+    apkHead.append(apkDot, apkHeadText);
+
+    apkProg = CkUI.el('div', 'ck-prog ck-upd-prog');
+    apkFill = CkUI.el('i');
+    apkProg.appendChild(apkFill);
+
+    const apkActs = CkUI.el('div', 'ck-upd-acts');
+    btnApkCheck = CkUI.el('button', '', '检查客户端更新');
+    btnApkDownload = CkUI.el('button', 'ck-primary', '下载并安装');
+    btnApkCancel = CkUI.el('button', '', '取消下载');
+    btnApkInstall = CkUI.el('button', 'ck-primary', '安装');
+    btnApkSettings = CkUI.el('button', '', '去设置授权');
+    btnApkBrowser = CkUI.el('button', '', '浏览器下载');
+    apkActs.append(btnApkCheck, btnApkDownload, btnApkCancel, btnApkInstall, btnApkSettings, btnApkBrowser);
+
+    const apkHint = CkUI.el('div', 'ck-upd-hint');
+    apkHint.textContent = '客户端更新只在原生层变化时才需要；安装时系统会要求允许「安装未知应用」。';
+    apkCard.append(apkHead, apkProg, apkActs);
+    s.body.append(apkCard, apkHint);
+
+    btnApkCheck.addEventListener('click', async () => {
+      if (btnApkCheck.disabled) return;
+      btnApkCheck.disabled = true;
+      btnApkCheck.textContent = '检查中…';
+      try { await apk.check({ force: true }); } catch (e) { /* 错误由 apk 模块记录 */ }
+      btnApkCheck.disabled = false;
+      btnApkCheck.textContent = '检查客户端更新';
+      refresh();
+    });
+    btnApkDownload.addEventListener('click', () => { void apk.download(); refresh(); });
+    btnApkCancel.addEventListener('click', () => { void apk.cancel(); refresh(); });
+    btnApkInstall.addEventListener('click', () => { void apk.install(); refresh(); });
+    // 未授权「安装未知应用」时 install() 会先跳系统设置，回来再点一次
+    btnApkSettings.addEventListener('click', () => { void apk.install(); });
+    btnApkBrowser.addEventListener('click', () => { apk.openReleases(); });
+  }
 
   /* ---- 底部 ---- */
   s.foot.appendChild(CkUI.el('div', 'ck-spacer'));
@@ -181,9 +291,35 @@ export function openUpdatePanel(updater, meta = {}) {
     verRow.val.textContent = `${meta.nativeVersion || '—'}${meta.nativeBuild ? ` (${meta.nativeBuild})` : ''}`;
     tagRow.val.textContent = st.contentTag ? String(st.contentTag).slice(0, 16) : '—';
     lastRow.val.textContent = fmtWhen(st.lastCheckAt);
+
+    if (apkCard) refreshApk();
+  }
+
+  function refreshApk() {
+    if (!apkCard || !apk) return;
+    const st = apk.progress();
+    const view = apkView(st);
+    if (!view) return;
+    apkCard.dataset.state = view.state;
+    apkTitle.textContent = view.title;
+    apkSub.textContent = view.sub;
+    const indet = !!view.indet || (st.phase === 'downloading' && view.ratio == null);
+    apkProg.classList.toggle('ck-indet', indet);
+    if (apkFill) {
+      if (!indet && view.ratio != null) apkFill.style.width = `${Math.round(view.ratio * 100)}%`;
+      else if (!indet) apkFill.style.width = '0%';
+    }
+    btnApkCheck.style.display = st.phase === 'downloading' ? 'none' : '';
+    btnApkDownload.style.display = st.available && st.phase !== 'downloading' && st.phase !== 'downloaded' ? '' : 'none';
+    btnApkCancel.style.display = st.phase === 'downloading' ? '' : 'none';
+    btnApkInstall.style.display = st.phase === 'downloaded' ? '' : 'none';
+    btnApkSettings.style.display = st.needsPermission ? '' : 'none';
+    btnApkBrowser.style.display = st.releasesUrl ? '' : 'none';
+    btnApkCheck.disabled = !!st.checking;
   }
 
   off = updater.on(() => refresh());
+  if (apk && apk.on) offApk = apk.on(() => refresh());
   refresh();
   return s;
 }

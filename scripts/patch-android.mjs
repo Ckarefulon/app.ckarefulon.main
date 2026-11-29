@@ -254,11 +254,13 @@ log.ok(`splash 变体合并 ${moved} 处`);
 // 网页下载/导出（a[download] / blob: / data:）在 WebView 里不会自己落盘，
 // 由这个本地 Capacitor 插件接管：分块写「下载」目录 + 系统下载器 + 打开文件。
 // 模板放在 scripts/templates/，每次 patch 覆盖进工程（android/ 每次都由这里生成）。
-log.step('生成下载插件（CkDownload）与 FileProvider 配置');
-const pluginTemplate = path.join(ROOT, 'scripts', 'templates', 'CkDownloadPlugin.java');
-if (!fs.existsSync(pluginTemplate)) log.die(`缺少下载插件模板：${pluginTemplate}`);
-const pluginDest = path.join(mainDir, 'java', ...cfg.appId.split('.'), 'CkDownloadPlugin.java');
-write(pluginDest, fs.readFileSync(pluginTemplate, 'utf8'));
+log.step('生成下载 / APK 更新插件与 FileProvider 配置');
+const pluginDest = path.join(mainDir, 'java', ...cfg.appId.split('.'));
+for (const name of ['CkDownloadPlugin', 'CkApkPlugin']) {
+  const template = path.join(ROOT, 'scripts', 'templates', `${name}.java`);
+  if (!fs.existsSync(template)) log.die(`缺少插件模板：${template}`);
+  write(path.join(pluginDest, `${name}.java`), fs.readFileSync(template, 'utf8'));
+}
 
 // FileProvider（Capacitor 工程自带，authority = ${applicationId}.fileprovider）允许打开的文件位置。
 // 不要放开任意路径：这里只列下载目录与 APK 临时目录。
@@ -274,7 +276,7 @@ write(path.join(mainDir, 'res', 'xml', 'file_paths.xml'), `<?xml version="1.0" e
 `);
 // 早先写过的独立 paths 文件（配合已废弃的第二个 provider），删掉免得混淆
 try { fs.rmSync(path.join(mainDir, 'res', 'xml', 'ck_file_paths.xml'), { force: true }); } catch (e) { /* noop */ }
-log.ok(`插件 ${path.relative(ROOT, pluginDest)}，打开文件走 ${cfg.appId}.fileprovider`);
+log.ok(`插件 ${path.relative(ROOT, pluginDest)}（CkDownload / CkApk），打开文件走 ${cfg.appId}.fileprovider`);
 
 /* ============================== 7. MainActivity：只在版本变化时清旧 SW 注册 ============================== */
 // 覆盖安装会保留 WebView 数据（含旧 SW）。旧 SW 若无兜底逻辑会把文档请求直接搞成 ERR_FAILED，
@@ -306,6 +308,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         // 本地插件必须在 super.onCreate() 前注册（bridge 在 super 里创建）
         registerPlugin(CkDownloadPlugin.class);
+        registerPlugin(CkApkPlugin.class);
         resetWebRuntimeIfUpgraded();
         super.onCreate(savedInstanceState);
         applySystemBarInsets();

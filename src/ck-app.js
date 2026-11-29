@@ -12,6 +12,7 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { installWebBluetoothPolyfill, CkBle } from './ble/web-bluetooth-polyfill.js';
 import { createUpdater, humanSize } from './update/updater.js';
+import { createApkUpdater } from './update/apk.js';
 import { bootstrapShell } from './update/bootstrap.js';
 import { CkUI } from './ui/ck-ui.js';
 import { openUpdatePanel } from './ui/update-panel.js';
@@ -130,8 +131,9 @@ function installNativeFetchBridge() {
  * 点它进更新管理（暂停/继续/检查/立即刷新/自动检查开关）。
  * 不搞一次性 toast：进度要能一直看见，而且点进去还得能操作。
  */
-function setupUpdateBall(updater) {
-  const ball = CkUI.ball({ onClick: () => openUpdatePanel(updater, META) });
+function setupUpdateBall(updater, apkUpdater) {
+  const openPanel = () => openUpdatePanel(updater, META, apkUpdater);
+  const ball = CkUI.ball({ onClick: openPanel });
   // 壳启动页只负责进站（零点几秒）：别在这里摆悬浮球，进站后的站点页面才显示。
   // 事件监听两个角色都装 —— 测试与手动检查（CkApp.update.check）也能看到球。
   const initial = updater.progress();
@@ -169,6 +171,58 @@ function setupUpdateBall(updater) {
       }, 1200);
     }
   });
+  return ball;
+}
+
+/**
+ * APK 下载与内容更新共用同一颗悬浮球：谁在干活就显示谁的进度。
+ * 发现新版本时只提示一次（Per version），不反复打扰。
+ */
+function setupApkBall(apkUpdater, ball, openPanel, meta, updater) {
+  apkUpdater.on((event, data) => {
+    if (event === 'progress') {
+      ball.show();
+      const p = data && data.progress;
+      ball.setProgress(p && p.ratio != null ? p.ratio : null);
+    } else if (event === 'downloaded') {
+      ball.show();
+      ball.setState('done');
+    } else if (event === 'error') {
+      // 检查清单失败（还没 builds 源 / 网络不通）不摆红球，避免每次进站都像出错；
+      // 下载/安装失败才明确标红，点球能看到原因。
+      const kind = apkUpdater.progress().errorKind;
+      if (kind === 'download' || kind === 'install') {
+        ball.show();
+        ball.setState('error');
+      }
+    } else if (event === 'none') {
+      if (ball.state() === 'update') ball.hide();
+    } else if (event === 'cancelled') {
+      const st = apkUpdater.progress();
+      if (st.phase === 'downloaded') ball.setState('done');
+      else if (st.phase === 'available') ball.hide();
+    } else if (event === 'permission') {
+      CkUI.toast('请在系统设置里允许「安装未知应用」，回来再点安装', { type: 'warn', timeout: 6000 });
+    } else if (event === 'available') {
+      // 有客户端新版：内容更新没在忙的时候，把悬浮球摆成「↑」，点它进更新管理
+      const contentPhase = updater.progress().phase;
+      const contentBusy = ['checking', 'downloading', 'paused', 'downloaded', 'failed'].includes(contentPhase);
+      if (!contentBusy && META.role !== 'shell') {
+        ball.show();
+        ball.setState('update');
+      }
+      const code = Number(data?.versionCode) || 0;
+      if (code && apkUpdater.notifiedVersion() < code) {
+        apkUpdater.markNotified(code);
+        CkUI.toast(`发现新版本 App：${data.versionName || ''} (${code})`, {
+          type: 'info',
+          timeout: 9000,
+          actionLabel: '查看',
+          onAction: openPanel,
+        });
+      }
+    }
+  });
 }
 
 /* ------------------------------ 启动 ------------------------------ */
@@ -189,7 +243,10 @@ async function main() {
   installDownloads();
 
   const updater = createUpdater(META);
-  setupUpdateBall(updater);
+  const apkUpdater = isNative ? createApkUpdater(META) : null;
+  const openPanel = () => openUpdatePanel(updater, META, apkUpdater);
+  const ball = setupUpdateBall(updater, apkUpdater);
+  if (apkUpdater) setupApkBall(apkUpdater, ball, openPanel, META, updater);
 
   const api = {
     meta: META,
@@ -230,7 +287,9 @@ async function main() {
       pause: () => updater.pause(),
       resume: () => updater.resume(),
       setAutoCheck: (v) => updater.setAutoCheck(v),
-      panel: () => openUpdatePanel(updater, META),
+      panel: () => openPanel(),
+      /** APK 客户端更新（仅原生壳）：check / download / cancel / install / progress / openReleases */
+      apk: apkUpdater,
     },
     /** 手动弹出一个“关于 / 更新”面板，站点里可以自行接入（例如 nav 的菜单项） */
     async showAbout() {
@@ -277,9 +336,14 @@ async function main() {
         check.textContent = '检查更新';
         if (r.status === 'up-to-date') CkUI.hideBadge();
       });
+      const manage = CkUI.el('button', '', '更新管理');
+      manage.addEventListener('click', () => {
+        s.close('manage');
+        setTimeout(() => openPanel(), 240);
+      });
       const reset = CkUI.el('button', '', '重置资源');
       reset.addEventListener('click', () => updater.resetToShell());
-      s.foot.append(reset, check);
+      s.foot.append(manage, reset, check);
     },
   };
 
@@ -297,8 +361,9 @@ async function main() {
     return;
   }
 
-  // 站点页面（由 SW 注入本运行时）：后台检查内容更新
+  // 站点页面（由 SW 注入本运行时）：后台检查内容更新 + 客户端（APK）更新
   updater.init();
+  if (apkUpdater) apkUpdater.init();
   SplashScreen.hide().catch(() => {});
 }
 

@@ -390,11 +390,12 @@ function ball({ onClick } = {}) {
     show() { ballEnsure().classList.add('ck-in'); return this; },
     hide() { if (ballEl) ballEl.classList.remove('ck-in'); return this; },
     visible() { return !!ballEl && ballEl.classList.contains('ck-in'); },
+    state: () => ballModel.state,
     setState(state = 'busy') {
       ballModel.state = state;
       ballModel.indeterminate = state === 'busy' || state === 'idle';
-      ballModel.text = ({ done: '✓', paused: 'Ⅱ', error: '!', idle: '↻' })[state] || '';
-      if (state === 'done') ballModel.ratio = 1;
+      ballModel.text = ({ done: '✓', paused: 'Ⅱ', error: '!', update: '↑', idle: '↻' })[state] || '';
+      if (state === 'done' || state === 'update') ballModel.ratio = 1;
       if (state === 'busy') ballModel.ratio = null;
       paintBall();
       return this;

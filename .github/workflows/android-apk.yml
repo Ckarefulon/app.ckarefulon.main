@@ -197,3 +197,33 @@ jobs:
             构建提交：`${{ github.sha }}`
           allowUpdates: true
           prerelease: false
+
+      # App 内客户端更新要读「最新版清单」并把安装包下下来。GitHub Releases 在国内
+      # 又慢又容易断，所以在仓库里额外维护一个孤儿 `builds` 分支（apk.json + apk/*.apk），
+      # jsDelivr 从分支读二进制很快；raw 与 Release 资产作为后备源写进 apkUrls。
+      # 每次 force-push 只保留最新一版，仓库不会越滚越大。
+      - name: 发布 builds 分支（jsDelivr 加速源）
+        if: github.ref_type == 'tag' || github.event_name == 'push' || inputs.publishRelease == true
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          APK="dist/Ckarefulon-${{ steps.ver.outputs.name }}-${{ steps.ver.outputs.code }}-release.apk"
+          test -f "$APK"
+          node scripts/make-apk-manifest.mjs --apk "$APK" \
+            --version-name "${{ steps.ver.outputs.name }}" \
+            --version-code "${{ steps.ver.outputs.code }}" \
+            --commit "${{ github.sha }}" \
+            --tag "apk-${{ steps.ver.outputs.name }}-${{ steps.ver.outputs.code }}" \
+            --out dist/apk.json
+          rm -rf /tmp/ck-builds && mkdir -p /tmp/ck-builds/apk
+          cp "$APK" "/tmp/ck-builds/apk/$(basename "$APK")"
+          cp dist/apk.json /tmp/ck-builds/apk.json
+          cd /tmp/ck-builds
+          git init -q
+          git config user.name "ck-builds"
+          git config user.email "actions@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git add -A
+          git commit -q -m "builds: Ckarefulon ${{ steps.ver.outputs.name }} (${{ steps.ver.outputs.code }})"
+          git push -f origin HEAD:builds

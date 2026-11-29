@@ -1058,4 +1058,169 @@ if (fs.existsSync(siteBundle)) {
   log.ok('冒烟测试通过：更新管理（点球进面板 / 暂停落盘且不再下载 / 继续续传下完 / 自动检查开关）');
 }
 
+/* ---- 第八阶段：App 客户端（APK）更新（清单多源 → 原生下载 → 系统安装） ---- */
+{
+  const dom8 = new JSDOM('<!doctype html><html><head></head><body><main>site-page</main></body></html>', {
+    url: 'https://localhost/Cube/',
+    runScripts: 'outside-only',
+    pretendToBeVisual: true,
+  });
+  const w8 = dom8.window;
+  // 原生壳：平台判定看全局 window.androidBridge
+  w8.androidBridge = {};
+  const apkCalls = [];
+  const statusQueue = [];
+  w8.Capacitor = {
+    PluginHeaders: [
+      // 真机上 CapacitorHttp 也是原生插件；这里补上 header 让 nativeGet 走「原生」桩
+      { name: 'CapacitorHttp', methods: [{ name: 'request', rtype: 'promise' }, { name: 'get', rtype: 'promise' }] },
+      {
+        name: 'CkApk',
+        methods: ['download', 'status', 'cancel', 'install', 'canInstall', 'openUrl'].map((name) => ({ name, rtype: 'promise' })),
+      },
+    ],
+    nativePromise(plugin, method, options) {
+      if (plugin === 'CapacitorHttp' && (method === 'request' || method === 'get')) {
+        const u = String(options?.url || '');
+        if (u.includes('apk.json') || u.includes('releases/latest')) {
+          return Promise.resolve({ status: 200, headers: { 'Content-Type': 'application/json' }, data: w8.__apkManifest, url: u });
+        }
+        return Promise.resolve({ status: 404, headers: {}, data: '', url: u });
+      }
+      apkCalls.push({ plugin, method, options });
+      if (method === 'download') return Promise.resolve({ started: true, name: options?.name });
+      if (method === 'status') {
+        return Promise.resolve(statusQueue.length
+          ? statusQueue.shift()
+          : { state: 'done', path: '/cache/apk/Ckarefulon-1.0.1-133.apk', name: 'Ckarefulon-1.0.1-133.apk', bytes: 100 });
+      }
+      if (method === 'install') return Promise.resolve({ started: true });
+      if (method === 'openUrl') return Promise.resolve({});
+      return Promise.resolve({});
+    },
+    nativeCallback: () => 'cb-apk',
+  };
+  const manifest8 = {
+    versionName: '1.0.1',
+    versionCode: 133,
+    size: 100,
+    sha256: 'deadbeef',
+    apkUrls: [
+      'https://fastly.jsdelivr.net/gh/Ckarefulon/app.ckarefulon.main@builds/apk/Ckarefulon-1.0.1-133-release.apk',
+      'https://raw.githubusercontent.com/Ckarefulon/app.ckarefulon.main/builds/apk/Ckarefulon-1.0.1-133-release.apk',
+    ],
+  };
+  w8.__apkManifest = manifest8;
+  w8.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('apk.json') || u.includes('releases/latest')) {
+      return new Response(JSON.stringify(manifest8), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    throw new Error('smoke-8-offline');
+  };
+  w8.XMLHttpRequest = function () {
+    return { open() {}, setRequestHeader() {}, abort() {}, send() { setTimeout(() => { if (this.onerror) this.onerror(new Error('off')); }, 0); } };
+  };
+  const errs8 = [];
+  w8.addEventListener('error', (e) => errs8.push(String(e.message || e)));
+  try { w8.eval(fs.readFileSync(bundlePath, 'utf8')); } catch (e) { errs8.push(String(e?.message || e)); }
+  await new Promise((r) => setTimeout(r, 700));
+
+  const api8 = w8.CkApp;
+  const apk8 = api8?.update?.apk;
+  const q8 = (sel) => w8.document.querySelector(sel);
+  if (!apk8) {
+    log.err('冒烟测试（客户端更新）失败：原生壳里没有暴露 CkApp.update.apk');
+    process.exit(1);
+  }
+  const waitUntil8 = async (fn, ms = 6000) => {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) { if (fn()) return true; await new Promise((r) => setTimeout(r, 25)); }
+    return fn();
+  };
+
+  // 1) 清单：版本更大 → available；只提示一次
+  const checked8 = await apk8.check({ force: true });
+  if (checked8.status !== 'available' || apk8.progress().manifest?.versionCode !== 133) {
+    log.err(`冒烟测试（客户端更新）失败：没有识别出新版本（${JSON.stringify(checked8)}）`);
+    process.exit(1);
+  }
+  const apkToast8 = [...w8.document.querySelectorAll('.ck-toast .ck-msg')].map((n) => n.textContent).join(' | ');
+  if (!apkToast8.includes('发现新版本 App')) {
+    log.err(`冒烟测试（客户端更新）失败：发现新版本没有提示（toast：${apkToast8 || '无'}）`);
+    process.exit(1);
+  }
+  const checked8b = await apk8.check({});
+  if (checked8b.status !== 'throttled') {
+    log.err(`冒烟测试（客户端更新）失败：6 小时内重复检查没有节流（${checked8b.status}）`);
+    process.exit(1);
+  }
+
+  // 2) 下载：原生插件逐个试源；进度轮询驱动悬浮球
+  statusQueue.push(
+    { state: 'running', bytes: 20, total: 100, sourceIndex: 1, sourceCount: 2, speed: 2048 },
+    { state: 'running', bytes: 60, total: 100, sourceIndex: 1, sourceCount: 2, speed: 4096 },
+    { state: 'done', path: '/cache/apk/Ckarefulon-1.0.1-133.apk', name: 'Ckarefulon-1.0.1-133.apk', bytes: 100 },
+  );
+  const dl8 = apk8.download();
+  const sawBall8 = await waitUntil8(() => !!q8('.ck-ball[data-state="busy"]'), 3000);
+  if (!sawBall8) {
+    log.err('冒烟测试（客户端更新）失败：APK 下载时悬浮球没有显示进度');
+    process.exit(1);
+  }
+  const dlResult8 = await dl8;
+  if (dlResult8.status !== 'downloaded' || apk8.progress().phase !== 'downloaded') {
+    log.err(`冒烟测试（客户端更新）失败：下载没有完成（${JSON.stringify(dlResult8)}）`);
+    process.exit(1);
+  }
+  const dlCall8 = apkCalls.find((c) => c.method === 'download');
+  if (!dlCall8 || dlCall8.options?.urls?.length !== 2 || !/^Ckarefulon-1\.0\.1-133\.apk$/.test(dlCall8.options?.name || '')) {
+    log.err(`冒烟测试（客户端更新）失败：交给原生下载的参数不对（${JSON.stringify(dlCall8?.options)}）`);
+    process.exit(1);
+  }
+  if (!q8('.ck-ball[data-state="done"]')) {
+    log.err('冒烟测试（客户端更新）失败：下载完成后悬浮球没有变成完成态');
+    process.exit(1);
+  }
+
+  // 3) 面板：显示已下载；点「安装」交给系统安装器
+  api8.update.panel();
+  await new Promise((r) => setTimeout(r, 120));
+  if (!q8('.ck-upd-apk')) {
+    log.err('冒烟测试（客户端更新）失败：更新管理里没有 App 客户端区块');
+    process.exit(1);
+  }
+  const apkTitle8 = q8('.ck-upd-apk .ck-upd-title')?.textContent || '';
+  if (!apkTitle8.includes('安装包已下载完成')) {
+    log.err(`冒烟测试（客户端更新）失败：面板状态不对（实际「${apkTitle8}」）`);
+    process.exit(1);
+  }
+  const installBtn8 = [...w8.document.querySelectorAll('.ck-upd-apk .ck-upd-acts button')].find((b) => b.textContent === '安装');
+  if (!installBtn8 || installBtn8.style.display === 'none') {
+    log.err('冒烟测试（客户端更新）失败：面板里没有「安装」按钮');
+    process.exit(1);
+  }
+  api8.update.apk.install();
+  await new Promise((r) => setTimeout(r, 80));
+  if (!apkCalls.some((c) => c.method === 'install' && /1\.0\.1-133\.apk$/.test(c.options?.path || ''))) {
+    log.err('冒烟测试（客户端更新）失败：没有调用原生安装器');
+    process.exit(1);
+  }
+
+  // 4) 兜底：能打开浏览器下载页
+  apk8.openReleases();
+  await new Promise((r) => setTimeout(r, 50));
+  if (!apkCalls.some((c) => c.method === 'openUrl' && /releases\/latest/.test(c.options?.url || ''))) {
+    log.err('冒烟测试（客户端更新）失败：浏览器下载兜底没有打开 Release 页');
+    process.exit(1);
+  }
+
+  const fatal8 = errs8.join(' ').match(/ReferenceError|TypeError|SyntaxError|is not defined|Cannot read properties/);
+  if (fatal8) {
+    log.err(`冒烟测试（客户端更新）失败：${fatal8[0]} | ${errs8.slice(0, 2).join(' | ')}`);
+    process.exit(1);
+  }
+  log.ok('冒烟测试通过：客户端更新（多源清单 / 提示一次 / 原生下载进度 / 面板安装 / 浏览器兜底）');
+}
+
 process.exit(0);

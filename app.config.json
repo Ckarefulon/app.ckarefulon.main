@@ -133,10 +133,24 @@
     "apkUrls": [
       {
         "name": "GitHub Releases",
-        "url": "https://github.com/Ckarefulon/Ckarefulon.github.io/releases/latest"
+        "url": "https://github.com/Ckarefulon/app.ckarefulon.main/releases/latest"
       }
     ],
-    "apkReleasesUrl": "https://github.com/Ckarefulon/Ckarefulon.github.io/releases/latest",
+    "apkReleasesUrl": "https://github.com/Ckarefulon/app.ckarefulon.main/releases/latest",
+    "apkUpdate": {
+      "comment": "App 客户端（APK）更新：清单与安装包都走多源。CI 每次出包会 force-push 一个孤儿 builds 分支（apk.json + apk/*.apk），jsDelivr 从该分支加速读取；GitHub raw 与 Releases 作后备。国内别只依赖 GitHub。",
+      "enabled": true,
+      "repo": "Ckarefulon/app.ckarefulon.main",
+      "branch": "builds",
+      "checkOnLaunch": true,
+      "checkTtlMinutes": 360,
+      "manifestUrls": [
+        "https://fastly.jsdelivr.net/gh/Ckarefulon/app.ckarefulon.main@builds/apk.json",
+        "https://raw.githubusercontent.com/Ckarefulon/app.ckarefulon.main/builds/apk.json"
+      ],
+      "apiUrl": "https://api.github.com/repos/Ckarefulon/app.ckarefulon.main/releases/latest",
+      "releasesUrl": "https://github.com/Ckarefulon/app.ckarefulon.main/releases/latest"
+    },
     "keepReleases": 3
   },
   "android": {

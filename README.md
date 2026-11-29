@@ -7,6 +7,7 @@
 | 打包成 APK | **Capacitor 8** 原生壳（WebView + 6 个原生插件），包名 `app.ckarefulon.main` |
 | 自动更新 | **Service Worker 直连仓库**：网页内容直接从你的 repo 拉取并缓存，push 之后 App 自动拿到新版，**零发布步骤、不用重装 APK** |
 | 更新提示 | 下载时右下角一颗**悬浮球（球边框就是进度环）**，点它进「更新管理」：暂停/继续、立即刷新、自动检查开关 |
+| 客户端更新 | 原生层变了：App 内检查新 APK（jsDelivr 加速源，国内不依赖 GitHub）→ 下载/校验/系统安装，进度共用悬浮球 |
 | 离线使用 | 首启缓存落盘（Cache Storage），之后完全离线；CDN 依赖（supabase-js / jszip / tailwind / lucide / ts-fsrs）也一并缓存 |
 | 网页下载/导出 | 站内 `a[download]` / `blob:` / `data:`（如 DarkPDF 导出 PDF）落到手机「下载」目录；同源走页面+离线缓存，跨域走系统下载器 |
 | 内容源 | **jsDelivr（国内快）→ Netlify（自建镜像）** 自动回落；任一可用即可；全不可用时启动页提供"在线模式（Netlify）"按钮 |
@@ -54,10 +55,12 @@ app.ckarefulon.main/             ← 本仓库（壳工程独立成库，不再�
 │   ├── ble/web-bluetooth-polyfill.js   Web Bluetooth → 原生 BLE 桥
 │   ├── net/downloads.js            网页下载/导出 → 原生落盘（blob 分块 / 系统下载器）
 │   ├── update/{updater,bootstrap}.js   OTA 检查/下载/激活/回滚
+│   ├── update/apk.js               客户端 APK 更新（多源清单 / 下载 / 安装）
 │   └── ui/{ck-ui,update-panel}.js      设备选择器 / Toast / 更新悬浮球 / 更新管理
 ├── scripts/templates/CkDownloadPlugin.java  下载插件的 Java 模板（patch-android 复制进工程）
 ├── scripts/
 │   ├── build-web.mjs            esbuild 打包运行时（shell / bundle 两种角色）
+│   ├── make-apk-manifest.mjs    生成 builds 分支的 apk.json（客户端更新清单）
 │   ├── sync-shell.mjs           生成 www/（只含壳）
 │   ├── make-bundle.mjs          ★ 构建 OTA 资源包（复制+离线化+注入+zip+清单）
 │   ├── publish-ota.mjs          ★ 发布到站点仓库 app-ota/ 并推送
@@ -122,6 +125,8 @@ CHROME_BIN=$(ls ~/.cache/puppeteer/chrome/*/chrome-linux64/chrome | head -1) npm
 
 - **GitHub Actions**（`.github/workflows/android-apk.yml`）：**每次 push 到 main 自动出包并发 Release**（只有 `src/ shell/ assets/ android/ scripts/` 与配置文件变化才触发，纯文档改动不出包），也可以 **Actions → Build Android APK → Run workflow** 手动跑、或打 `v*` tag。versionCode 在 push 触发时自动 +1，Release 形如 `Ckarefulon 1.0.1 (133)`，附件里直接下 APK。
   在仓库 Secrets 里配置 `CK_KEYSTORE_B64`（keystore 的 base64）、`CK_KEYSTORE_PASSWORD`、`CK_KEY_PASSWORD`（见 `docs/签名与发布.md`）。没配也能跑，但产物是临时签名，仅测试用。
+  发布后还会把 APK + `apk.json` force-push 到孤儿 `builds` 分支，供 App 内客户端更新经
+  **jsDelivr 加速**读取（国内 GitHub 太慢），详见 `docs/客户端APK更新.md`。
 - **Codespaces + prebuild**（`.devcontainer/`）：秒开一个装好 JDK 21 + Android SDK 的云端开发环境，跑 `npm run build` 后在文件树里右键 APK → Download。
   签名私钥用 **Codespaces 个人密钥**恢复（**不要用仓库级密钥** —— 本仓库是公开仓库，仓库级密钥对任何能开 Codespace 的人可见）。
 
@@ -185,6 +190,7 @@ adb install -r release/Ckarefulon-latest-release.apk
 | `npm run doctor` | **环境自检**（JDK/SDK/Chrome/签名/更新源/仓库卫生），干活前先跑这个 |
 | `npm run build` | 壳同步 + Android 定制 + 构建签名 APK |
 | `npm run verify` | 校验 APK（签名/包名/版本/权限/壳内容，15 项） |
+| `npm run apk:manifest -- --apk=dist/…` | 为 App 内客户端更新生成 `apk.json`（CI 自动做） |
 | `npm run ota:bundle` | 构建 OTA 资源包 → `dist/ota/` |
 | `npm run ota:publish -- --push` | 发布资源包到站点仓库并推送（默认推 gitee） |
 | `npm run bump patch` | 版本号 +1（改原生层时用） |
@@ -198,6 +204,7 @@ adb install -r release/Ckarefulon-latest-release.apk
 - `docs/Codespaces云端构建.md` — 云端出包（Actions / Codespaces + prebuild）、密钥重建与备份
 - `docs/OTA更新机制.md` — 版本规则、清单字段、回滚、多镜像、故障排查
 - `docs/下载与导出.md` — 网页下载/导出的三条通道、权限、文件位置与排查
+- `docs/客户端APK更新.md` — 客户端（APK）更新的 builds 清单、多源下载、安装权限
 - `docs/蓝牙BLE.md` — Web Bluetooth 桥接 API 对照、权限、调试
 - `docs/签名与发布.md` — keystore 管理、CI Secrets、Gitee 令牌
 - `docs/本地构建.md` — 环境要求与常见报错

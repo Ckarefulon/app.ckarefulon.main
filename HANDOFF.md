@@ -52,10 +52,16 @@
   **跨域** http(s) 交系统 DownloadManager；服务器 `Content-Disposition` 导航由 MainActivity
   的 DownloadListener 兜底。详见 docs/下载与导出.md
 - `src/ui/ck-ui.js` 的 `ball()` + `src/ui/update-panel.js`：更新悬浮球（**球边框就是
-  SVG 进度环**，状态 busy/done/paused/error）与「更新管理」面板（暂停/继续/重试/
+  SVG 进度环**，状态 busy/done/paused/error/update）与「更新管理」面板（暂停/继续/重试/
   立即刷新/检查/自动检查开关）。暂停会 abort `precacheCore`（新增 `opts.signal`）、
   进度落盘 `ck.update.progress`、暂停标记落盘 `ck.update.paused`（跨页/重启保持），
   自动检查开关落盘 `ck.update.autocheck`。只在站点页面显示，壳启动页不摆
+- `src/update/apk.js` + `CkApkPlugin`：App 客户端（APK）更新。CI 每次出包把 APK 与
+  `apk.json` force-push 到孤儿 `builds` 分支 → jsDelivr 加速（国内 GitHub 太慢）；
+  客户端按 jsDelivr → raw → GitHub API 取清单，按 apkUrls 逐个源下载（原生线程、
+  sha256 校验、JS 400ms 轮询 `status()`），安装走 FileProvider + 系统安装器；
+  Android 8+ 未授权「安装未知应用」时先跳设置。进度与内容更新共用悬浮球，
+  有客户端新版时球变「↑」，点开更新管理里有独立「App 客户端」区块
 - `src/update/updater.js`：更新检查 = 原生 HTTP 取 `<base>/index.html` 的 ETag/Last-Modified 对比
   localStorage；有变化 → 后台整站重新预缓存（**断点续传**：进度存 `ck.update.progress`，
   中断后只补未下完的文件；部分失败 60s 自动重试）→ 全量下完才提示刷新
@@ -322,6 +328,15 @@ onlineFallbacks（在线模式按钮）、签名信息。`scripts/write-config.m
   见 §3「环境注意」），那份备份随之失联 —— 不影响：它里面带的正是**已作废**的旧证书。
   ⚠️ 其它机器上的旧克隆会与远端冲突，用 `git fetch origin && git reset --hard origin/master`
   或直接重新克隆。
+- **客户端更新不能只给 GitHub Releases 链接（2026-11 加，国内必踩）**：GitHub 的
+  Release 资产在国内经常几十 KB/s 甚至连不上。现在的做法：CI 额外 force-push 一个
+  孤儿 `builds` 分支（`apk.json` + `apk/*.apk`），客户端优先从 jsDelivr 读；raw 与
+  Release 资产作后备。几条别踩的：① jsDelivr 对**分支文件**缓存约 12h，所以安装包
+  文件名带 `versionCode`（URL 每次都是新的），清单本身滞后由 raw/API 补；
+  ② jsDelivr 单文件上限 20MB（APK ~5MB，安全）；③ 客户端只认 `versionCode` 递增；
+  ④ 换过签名证书的包无法覆盖安装（系统行为，必须卸载重装，见 §7 历史）；
+  ⑤ Actions 的「发布 builds 分支」步骤需要 `contents: write`，push 孤儿分支
+  不会触发工作流自循环（触发条件只有 main / v* tag）
 - **网页下载在 WebView 里从来不会「自己好」（2026-11 加）**：`a[download]` / `blob:` /
   `data:` 点击在 Android WebView 里是**静默失败**（没有下载器，也交不到 DownloadManager）。
   修法见 docs/下载与导出.md。三条改动时别踩的：

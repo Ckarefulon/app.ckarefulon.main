@@ -52,6 +52,7 @@ const shared = {
     minNativeVersion: cfg.ota.minNativeVersion,
     apkUrls: cfg.ota.apkUrls || [],
     apkReleasesUrl: cfg.ota.apkReleasesUrl,
+    apkUpdate: cfg.ota.apkUpdate || null,
   },
   bluetooth: cfg.android?.bluetooth || {},
 };
