@@ -4,8 +4,11 @@
 > 它的工作环境是 **GitHub Codespace**（`.devcontainer/`，见 §3「环境注意」）。
 > 旧仓库：https://gitlink.org.cn/Careful_S/transit（2026-10 由 `tmp` 改名；里面是 `ckarefulon-app/` 子目录形式，
 > **已落后**：没有 `.devcontainer/`、README 仍是「放进站点仓库」的旧口径，**不要再往那边同步**）
-> 状态基线：APK `release/Ckarefulon-1.0.1-132-release.apk`（versionCode 132，签名 CN=Ckarefulon，证书 `4b164aa5…`，v1+v2+v3）
-> 上一版基线：`Ckarefulon-1.0.0-131-release.apk`（证书 `dfda920e…` 那一代，私钥已丢失）
+> 状态基线：APK `release/Ckarefulon-1.0.1-133-release.apk`（versionCode 133，签名 CN=Ckarefulon，证书 `4b164aa5…`，v1+v2+v3）
+> 133 = 132 + 网页下载/导出（`CkDownload`）、更新悬浮球 + 更新管理、App 内客户端（APK）更新
+> （`CkApk` + `builds` 分支 jsDelivr 加速）。**132 可直接覆盖装 133**（同证书）。
+> 上一版基线：`release/Ckarefulon-1.0.1-132-release.apk`（versionCode 132，证书同上）
+> 更早上一版：`Ckarefulon-1.0.0-131-release.apk`（证书 `dfda920e…` 那一代，私钥已丢失）
 > 130 = 129 + 跨域「网页通道不通自动改走系统通道」；131 = 130 + 失败主机冷却（见 §5「跨域『主机不可达』」条）。
 > **装 131，不要装 130**：130 里凡是连不上的主机，每次请求都要多等一轮原生超时才报错。
 > ⚠️ **132 又换了一次签名证书**（2026-11）：128–131 那代的私钥在迁移到云端环境时确认丢失
@@ -408,6 +411,15 @@ onlineFallbacks（在线模式按钮）、签名信息。`scripts/write-config.m
   核对版本：`unzip -p release/Ckarefulon-app-kit.zip app-android/app.config.json | grep versionCode`
 
 ## 6. 待验证
+
+- **133 尚未收到用户真机回执**（2026-11-29 发布，本版三件大事）。重点验：
+  ① **网页下载/导出**：Tools/DarkPDF 导出 PDF → 应保存到系统「下载」目录，完成 toast 带「打开」；
+     同源相对路径的下载（离线也能存）、跨域大文件（系统下载器）各试一次；
+  ② **更新悬浮球**：改站点内容后进 App，右下角应出现「球边框=进度环」的悬浮球，
+     点球进更新管理；试「暂停更新」→ 切页/重启仍保持暂停 →「继续更新」只补未下载的文件；
+  ③ **客户端更新**：133 装好后更新管理里应显示「客户端已是最新」；等下次 134 发布后，
+     验证发现新版本 → 下载（jsDelivr 源）→ 安装（首次会要求允许「安装未知应用」）。
+  ④ 顺带确认没伤到别的：站点打开、蓝牙、云同步、断网冷启动、普通浏览器里的下载行为
 
 - **131 尚未收到用户真机回执**（130 已作废，别装）。这一版专门查两件事
   （用户回执：手机浏览器能打开自己的 supabase 域名，App 里的测速却报「主机不可达」）：

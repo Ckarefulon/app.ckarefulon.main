@@ -120,6 +120,8 @@ App 启动（壳 或 资源包页面）
 - 下载完成时仍会弹「立即刷新 / 稍后再说」确认框（悬浮球保持在 ✓，点球也能刷新）。
 
 > 悬浮球只在站点页面出现；壳启动页（零点几秒）刻意不显示，避免一闪而过。
+> 客户端（APK）更新（原生层变化时才需要）见 `docs/客户端APK更新.md`；
+> 它也用这颗悬浮球显示下载进度，有客户端新版时球会变成「↑」。
 > 状态事件可通过 `CkApp.update.on((event, data) => …)` 订阅：
 > `checking` / `updated` / `progress` / `paused` / `resumed` / `downloaded` /
 > `downloadFailed` / `upToDate` / `error`。
