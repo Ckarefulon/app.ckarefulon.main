@@ -149,17 +149,29 @@ export function createApkUpdater(meta = {}) {
     return (Array.isArray(cfg.manifestUrls) && cfg.manifestUrls.length ? cfg.manifestUrls : defaults).filter(Boolean);
   }
 
+  /**
+   * 清单多源**并行**取，选 versionCode 最大的那份。
+   * 不能像内容源那样"第一个成功就返回"：jsDelivr 对分支文件有 ~12h 缓存，
+   * 它返回的清单可能落后一版；只认它会让用户最多晚 12h 才看到新 APK。
+   * 几个源都很小（<1KB），并发取完再比代价可以接受；全失败才算失败。
+   */
   async function fetchManifest() {
-    let last = null;
-    for (const url of manifestSources()) {
-      try {
-        return normalizeManifest(await fetchJson(url));
-      } catch (e) { last = e; }
-    }
+    const jobs = manifestSources().map(async (url) => {
+      try { return { url, manifest: normalizeManifest(await fetchJson(url)) }; } catch (e) { return { url, error: e }; }
+    });
     if (cfg.apiUrl) {
-      try { return normalizeRelease(await fetchJson(cfg.apiUrl, 10000)); } catch (e) { last = last || e; }
+      jobs.push((async () => {
+        try { return { url: cfg.apiUrl, manifest: normalizeRelease(await fetchJson(cfg.apiUrl, 10000)) }; } catch (e) { return { url: cfg.apiUrl, error: e }; }
+      })());
     }
-    throw last || new Error('没有可用的版本清单');
+    const results = await Promise.all(jobs);
+    const ok = results.filter((r) => r.manifest).map((r) => r.manifest);
+    if (!ok.length) {
+      const firstErr = results.find((r) => r.error)?.error;
+      throw firstErr || new Error('没有可用的版本清单');
+    }
+    ok.sort((a, b) => b.versionCode - a.versionCode);
+    return ok[0];
   }
 
   function readPending() {
@@ -218,6 +230,13 @@ export function createApkUpdater(meta = {}) {
     let st = null;
     try { st = await CkApk.status(); } catch (e) { return; }
     if (!st || !st.state) return;
+    const pending = readPending();
+    // 客户端已经升到 pending 里的版本（装完重启）：残留状态一律作废
+    if (pending && pending.versionCode && currentBuild >= pending.versionCode) {
+      writePending(null);
+      try { await CkApk.cancel(); } catch (e) { /* noop */ }
+      return;
+    }
     if (st.state === 'running') {
       const p = readPending();
       const total = Number(st.total) > 0 ? Number(st.total) : (p?.size || -1);
@@ -352,7 +371,16 @@ export function createApkUpdater(meta = {}) {
         sourceIndex: urls.length,
         sourceCount: urls.length,
       };
-      writePending(null);
+      // 安装包留在 cache/apk，pending 也先保留：用户切页/重启后还能直接「安装」，
+      // 不必重下。等检查发现当前客户端版本已经追上 pending 里的版本号才清。
+      writePending({
+        name: state.downloaded.name,
+        versionName: m.versionName,
+        versionCode: m.versionCode,
+        size: m.size || 0,
+        downloadedPath: state.downloaded.path,
+        downloadedBytes: state.downloaded.bytes,
+      });
       emit('downloaded', progressInfo());
       return { status: 'downloaded', ...state.downloaded };
     } catch (e) {
@@ -375,6 +403,14 @@ export function createApkUpdater(meta = {}) {
   async function cancel() {
     canceled = true;
     try { await CkApk.cancel(); } catch (e) { /* noop */ }
+    // 等原生线程真的退出（读到非 running）再允许下一次下载，否则用户马上点重试
+    // 会被插件的「已经在下载中了」挡住
+    for (let i = 0; i < 15; i++) {
+      await sleep(200);
+      let st = null;
+      try { st = await CkApk.status(); } catch (e) { break; }
+      if (!st || st.state !== 'running') break;
+    }
     emit('cancelled', progressInfo());
   }
 

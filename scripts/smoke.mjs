@@ -1082,8 +1082,13 @@ if (fs.existsSync(siteBundle)) {
     nativePromise(plugin, method, options) {
       if (plugin === 'CapacitorHttp' && (method === 'request' || method === 'get')) {
         const u = String(options?.url || '');
-        if (u.includes('apk.json') || u.includes('releases/latest')) {
+        // 故意让 jsDelivr 返回旧清单（模拟分支缓存 ~12h），raw 返回新一版：
+        // 客户端必须并行取所有源、选 versionCode 最大的那份，不能第一个成功就用
+        if (u.includes('jsdelivr')) {
           return Promise.resolve({ status: 200, headers: { 'Content-Type': 'application/json' }, data: w8.__apkManifest, url: u });
+        }
+        if (u.includes('raw.githubusercontent') || u.includes('releases/latest')) {
+          return Promise.resolve({ status: 200, headers: { 'Content-Type': 'application/json' }, data: w8.__apkManifestFresh, url: u });
         }
         return Promise.resolve({ status: 404, headers: {}, data: '', url: u });
       }
@@ -1092,7 +1097,7 @@ if (fs.existsSync(siteBundle)) {
       if (method === 'status') {
         return Promise.resolve(statusQueue.length
           ? statusQueue.shift()
-          : { state: 'done', path: '/cache/apk/Ckarefulon-1.0.1-133.apk', name: 'Ckarefulon-1.0.1-133.apk', bytes: 100 });
+          : { state: 'idle' });
       }
       if (method === 'install') return Promise.resolve({ started: true });
       if (method === 'openUrl') return Promise.resolve({});
@@ -1100,21 +1105,11 @@ if (fs.existsSync(siteBundle)) {
     },
     nativeCallback: () => 'cb-apk',
   };
-  const manifest8 = {
-    versionName: '1.0.1',
-    versionCode: 133,
-    size: 100,
-    sha256: 'deadbeef',
-    apkUrls: [
-      'https://fastly.jsdelivr.net/gh/Ckarefulon/app.ckarefulon.main@builds/apk/Ckarefulon-1.0.1-133-release.apk',
-      'https://raw.githubusercontent.com/Ckarefulon/app.ckarefulon.main/builds/apk/Ckarefulon-1.0.1-133-release.apk',
-    ],
-  };
-  w8.__apkManifest = manifest8;
   w8.fetch = async (url) => {
     const u = String(url);
     if (u.includes('apk.json') || u.includes('releases/latest')) {
-      return new Response(JSON.stringify(manifest8), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      const data8 = w8.__apkManifestFresh || w8.__apkManifest;
+      return new Response(JSON.stringify(data8), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     throw new Error('smoke-8-offline');
   };
@@ -1133,16 +1128,34 @@ if (fs.existsSync(siteBundle)) {
     log.err('冒烟测试（客户端更新）失败：原生壳里没有暴露 CkApp.update.apk');
     process.exit(1);
   }
+  // CI 用 CK_VERSION_CODE 出包（例如 133），本地的 app.config 是 132：
+  // 版本号必须按"当前安装的 build + 1"来造，写死会导致 CI 上判定"已是最新"。
+  const nativeBuild8 = Number(api8.meta?.nativeBuild) || 132;
+  const nextCode8 = nativeBuild8 + 1;
+  const newerCode8 = nextCode8 + 1;
+  const mkManifest8 = (code) => ({
+    versionName: '1.0.1',
+    versionCode: code,
+    size: 100,
+    sha256: 'deadbeef',
+    notes: '',
+    apkUrls: [
+      `https://fastly.jsdelivr.net/gh/Ckarefulon/app.ckarefulon.main@builds/apk/Ckarefulon-1.0.1-${code}-release.apk`,
+      `https://raw.githubusercontent.com/Ckarefulon/app.ckarefulon.main/builds/apk/Ckarefulon-1.0.1-${code}-release.apk`,
+    ],
+  });
+  w8.__apkManifest = mkManifest8(nextCode8);
+  w8.__apkManifestFresh = mkManifest8(newerCode8);
   const waitUntil8 = async (fn, ms = 6000) => {
     const deadline = Date.now() + ms;
     while (Date.now() < deadline) { if (fn()) return true; await new Promise((r) => setTimeout(r, 25)); }
     return fn();
   };
 
-  // 1) 清单：版本更大 → available；只提示一次
+  // 1) 清单：多源并行，取 versionCode 最大的那份（jsDelivr 旧清单不能盖住 raw 的新版）
   const checked8 = await apk8.check({ force: true });
-  if (checked8.status !== 'available' || apk8.progress().manifest?.versionCode !== 133) {
-    log.err(`冒烟测试（客户端更新）失败：没有识别出新版本（${JSON.stringify(checked8)}）`);
+  if (checked8.status !== 'available' || apk8.progress().manifest?.versionCode !== newerCode8) {
+    log.err(`冒烟测试（客户端更新）失败：没有取到最新清单（${JSON.stringify(checked8)}）`);
     process.exit(1);
   }
   const apkToast8 = [...w8.document.querySelectorAll('.ck-toast .ck-msg')].map((n) => n.textContent).join(' | ');
@@ -1160,7 +1173,7 @@ if (fs.existsSync(siteBundle)) {
   statusQueue.push(
     { state: 'running', bytes: 20, total: 100, sourceIndex: 1, sourceCount: 2, speed: 2048 },
     { state: 'running', bytes: 60, total: 100, sourceIndex: 1, sourceCount: 2, speed: 4096 },
-    { state: 'done', path: '/cache/apk/Ckarefulon-1.0.1-133.apk', name: 'Ckarefulon-1.0.1-133.apk', bytes: 100 },
+    { state: 'done', path: `/cache/apk/Ckarefulon-1.0.1-${newerCode8}.apk`, name: `Ckarefulon-1.0.1-${newerCode8}.apk`, bytes: 100 },
   );
   const dl8 = apk8.download();
   const sawBall8 = await waitUntil8(() => !!q8('.ck-ball[data-state="busy"]'), 3000);
@@ -1174,7 +1187,7 @@ if (fs.existsSync(siteBundle)) {
     process.exit(1);
   }
   const dlCall8 = apkCalls.find((c) => c.method === 'download');
-  if (!dlCall8 || dlCall8.options?.urls?.length !== 2 || !/^Ckarefulon-1\.0\.1-133\.apk$/.test(dlCall8.options?.name || '')) {
+  if (!dlCall8 || dlCall8.options?.urls?.length !== 2 || dlCall8.options?.name !== `Ckarefulon-1.0.1-${newerCode8}.apk`) {
     log.err(`冒烟测试（客户端更新）失败：交给原生下载的参数不对（${JSON.stringify(dlCall8?.options)}）`);
     process.exit(1);
   }
@@ -1202,7 +1215,7 @@ if (fs.existsSync(siteBundle)) {
   }
   api8.update.apk.install();
   await new Promise((r) => setTimeout(r, 80));
-  if (!apkCalls.some((c) => c.method === 'install' && /1\.0\.1-133\.apk$/.test(c.options?.path || ''))) {
+  if (!apkCalls.some((c) => c.method === 'install' && String(c.options?.path || '').endsWith(`Ckarefulon-1.0.1-${newerCode8}.apk`))) {
     log.err('冒烟测试（客户端更新）失败：没有调用原生安装器');
     process.exit(1);
   }
