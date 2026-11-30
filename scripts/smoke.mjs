@@ -1144,12 +1144,14 @@ if (fs.existsSync(siteBundle)) {
     nativePromise(plugin, method, options) {
       if (plugin === 'CapacitorHttp' && (method === 'request' || method === 'get')) {
         const u = String(options?.url || '');
-        // 故意让 jsDelivr 返回旧清单（模拟分支缓存 ~12h），raw 返回新一版：
-        // 客户端必须并行取所有源、选 versionCode 最大的那份，不能第一个成功就用
+        // 模拟真实国内网络：
+        //   jsDelivr 返回旧清单（分支缓存 ~12h）；raw 直链与 GitHub API 不通；
+        //   只有 gh 加速线路（gh-proxy.com）拿到新一版。
+        // 客户端必须并行取所有源、选 versionCode 最大的那份。
         if (u.includes('jsdelivr')) {
           return Promise.resolve({ status: 200, headers: { 'Content-Type': 'application/json' }, data: w8.__apkManifest, url: u });
         }
-        if (u.includes('raw.githubusercontent') || u.includes('releases/latest')) {
+        if (u.includes('gh-proxy.com') && u.includes('raw.githubusercontent')) {
           return Promise.resolve({ status: 200, headers: { 'Content-Type': 'application/json' }, data: w8.__apkManifestFresh, url: u });
         }
         return Promise.resolve({ status: 404, headers: {}, data: '', url: u });
@@ -1193,8 +1195,7 @@ if (fs.existsSync(siteBundle)) {
   // CI 用 CK_VERSION_CODE 出包（例如 133），本地的 app.config 是 132：
   // 版本号必须按"当前安装的 build + 1"来造，写死会导致 CI 上判定"已是最新"。
   const nativeBuild8 = Number(api8.meta?.nativeBuild) || 132;
-  const nextCode8 = nativeBuild8 + 1;
-  const newerCode8 = nextCode8 + 1;
+  const newerCode8 = nativeBuild8 + 1;
   const mkManifest8 = (code) => ({
     versionName: '1.0.1',
     versionCode: code,
@@ -1206,7 +1207,9 @@ if (fs.existsSync(siteBundle)) {
       `https://raw.githubusercontent.com/Ckarefulon/app.ckarefulon.main/builds/apk/Ckarefulon-1.0.1-${code}-release.apk`,
     ],
   });
-  w8.__apkManifest = mkManifest8(nextCode8);
+  // jsDelivr 返回和当前安装版本一样旧的清单（模拟分支缓存）；raw 直连不通；
+  // 只有 gh 加速线路拿到新版本
+  w8.__apkManifest = mkManifest8(nativeBuild8);
   w8.__apkManifestFresh = mkManifest8(newerCode8);
   const waitUntil8 = async (fn, ms = 6000) => {
     const deadline = Date.now() + ms;
@@ -1217,7 +1220,7 @@ if (fs.existsSync(siteBundle)) {
   // 1) 清单：多源并行，取 versionCode 最大的那份（jsDelivr 旧清单不能盖住 raw 的新版）
   const checked8 = await apk8.check({ force: true });
   if (checked8.status !== 'available' || apk8.progress().manifest?.versionCode !== newerCode8) {
-    log.err(`冒烟测试（客户端更新）失败：没有取到最新清单（${JSON.stringify(checked8)}）`);
+    log.err(`冒烟测试（客户端更新）失败：没有从 gh 加速线路取到最新清单（${JSON.stringify(checked8)}）`);
     process.exit(1);
   }
   const apkToast8 = [...w8.document.querySelectorAll('.ck-toast .ck-msg')].map((n) => n.textContent).join(' | ');
@@ -1249,8 +1252,17 @@ if (fs.existsSync(siteBundle)) {
     process.exit(1);
   }
   const dlCall8 = apkCalls.find((c) => c.method === 'download');
-  if (!dlCall8 || dlCall8.options?.urls?.length !== 2 || dlCall8.options?.name !== `Ckarefulon-1.0.1-${newerCode8}.apk`) {
+  if (!dlCall8 || dlCall8.options?.name !== `Ckarefulon-1.0.1-${newerCode8}.apk`) {
     log.err(`冒烟测试（客户端更新）失败：交给原生下载的参数不对（${JSON.stringify(dlCall8?.options)}）`);
+    process.exit(1);
+  }
+  const urls8 = dlCall8.options?.urls || [];
+  if (!urls8.length || !String(urls8[0]).includes('jsdelivr')) {
+    log.err(`冒烟测试（客户端更新）失败：下载候选没有优先用 jsDelivr（${urls8.slice(0, 3).join(' | ')}）`);
+    process.exit(1);
+  }
+  if (!urls8.some((u) => String(u).startsWith('https://gh-proxy.com/https://raw.githubusercontent.com/'))) {
+    log.err(`冒烟测试（客户端更新）失败：下载候选没有套用 gh 加速线路（${urls8.slice(0, 5).join(' | ')}）`);
     process.exit(1);
   }
   if (!q8('.ck-ball[data-state="done"]')) {

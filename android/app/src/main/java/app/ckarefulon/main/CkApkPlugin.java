@@ -162,7 +162,7 @@ public class CkApkPlugin extends Plugin {
         try {
             c = (HttpURLConnection) new URL(url).openConnection();
             connection = c;
-            c.setConnectTimeout(15000);
+            c.setConnectTimeout(8000);
             c.setReadTimeout(25000);
             c.setInstanceFollowRedirects(true);
             c.setRequestProperty("User-Agent", "Ckarefulon-Android");

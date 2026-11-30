@@ -2,7 +2,7 @@
   "appId": "app.ckarefulon.main",
   "appName": "Ckarefulon",
   "versionName": "1.0.1",
-  "versionCode": 133,
+  "versionCode": 134,
   "signer": {
     "name": "Ckarefulon",
     "keyAlias": "Ckarefulon",
@@ -145,10 +145,49 @@
       "checkOnLaunch": true,
       "checkTtlMinutes": 360,
       "manifestUrls": [
-        "https://fastly.jsdelivr.net/gh/Ckarefulon/app.ckarefulon.main@builds/apk.json",
-        "https://raw.githubusercontent.com/Ckarefulon/app.ckarefulon.main/builds/apk.json"
+        "https://fastly.jsdelivr.net/gh/{repo}@{branch}/apk.json",
+        "https://raw.githubusercontent.com/{repo}/{branch}/apk.json"
       ],
-      "apiUrl": "https://api.github.com/repos/Ckarefulon/app.ckarefulon.main/releases/latest",
+      "comment-proxies": "GitHub 加速线路（前缀式）。清单会在这些线路上并行探测、取 versionCode 最大的那份；安装包下载会优先用 jsDelivr（文件名带版本号、不受分支缓存影响），失败再按这些线路换源。国内直连 raw/api.github.com 基本不通，这些线路是主力。",
+      "proxyPrefixes": [
+        "https://gh-proxy.com/",
+        "https://ghfast.top/",
+        "https://ghfile.geekertao.top/",
+        "https://git.yylx.win/",
+        "https://cdn.crashmc.com/",
+        "https://cors.isteed.cc/",
+        "https://gh.ddlc.top/",
+        "https://ghproxy.it/",
+        "https://gh.monlor.com/",
+        "https://ghproxy.vip/",
+        "https://ghproxy.net/",
+        "https://gh.zwy.one/",
+        "https://raw.ihtw.moe/",
+        "https://gh.xxooo.cf/",
+        "https://ghproxy.cxkpro.top/",
+        "https://gh.h233.eu.org/",
+        "https://gh.api.99988866.xyz/",
+        "https://ghproxy.1888866.xyz/",
+        "https://dl.ghpig.top/",
+        "https://slink.ltd/",
+        "https://gh.jasonzeng.dev/",
+        "https://mirror.houlang.cloud/",
+        "https://dockerproxy.link/",
+        "https://dockerproxy.net/"
+      ],
+      "downloadProxyPrefixes": [
+        "https://gh-proxy.com/",
+        "https://ghfast.top/",
+        "https://ghfile.geekertao.top/",
+        "https://git.yylx.win/",
+        "https://cdn.crashmc.com/",
+        "https://cors.isteed.cc/",
+        "https://gh.ddlc.top/",
+        "https://ghproxy.it/",
+        "https://gh.monlor.com/",
+        "https://ghproxy.vip/",
+        "https://ghproxy.net/"
+      ],
       "releasesUrl": "https://github.com/Ckarefulon/app.ckarefulon.main/releases/latest"
     },
     "keepReleases": 3

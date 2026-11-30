@@ -139,14 +139,71 @@ export function createApkUpdater(meta = {}) {
     };
   }
 
+  const repoName = () => cfg.repo || 'Ckarefulon/app.ckarefulon.main';
+  const branchName = () => cfg.branch || 'builds';
+
+  /**
+   * 清单候选：jsDelivr + 几条 GitHub 加速线路 + raw 直链。
+   * 国内直连 raw / api.github.com 基本不通，所以「加速线路」是主力，jsDelivr 最快但
+   * 对分支文件有 ~12h 缓存（可能返回旧版本），必须多源并行、取版本号最大的。
+   * 模板里的 {repo} / {branch} 在运行时替换，换仓库只改 app.config.json。
+   */
+  const normProxy = (p) => (String(p).endsWith('/') ? String(p) : `${p}/`);
+
+  function allProxyPrefixes() {
+    const def = ['https://gh-proxy.com/', 'https://ghfast.top/', 'https://ghproxy.net/'];
+    return (Array.isArray(cfg.proxyPrefixes) && cfg.proxyPrefixes.length ? cfg.proxyPrefixes : def)
+      .filter(Boolean)
+      .map(normProxy);
+  }
+
+  function downloadProxyPrefixes() {
+    const all = allProxyPrefixes();
+    const list = Array.isArray(cfg.downloadProxyPrefixes) && cfg.downloadProxyPrefixes.length
+      ? cfg.downloadProxyPrefixes
+      : all;
+    return list.filter(Boolean).map(normProxy);
+  }
+
+  /**
+   * 清单候选 = 显式 manifestUrls（jsDelivr / raw）+ 每条加速线路代理的 raw 清单。
+   * 24 条线路是用户提供的一份公开加速列表：并行探测（各 6s 超时），
+   * 谁能通、谁的版本新就用谁；死的线路不会拖住整体（Promise.all 最多等 6s）。
+   */
   function manifestSources() {
-    const repo = cfg.repo || 'Ckarefulon/app.ckarefulon.main';
-    const branch = cfg.branch || 'builds';
-    const defaults = [
-      `https://fastly.jsdelivr.net/gh/${repo}@${branch}/apk.json`,
-      `https://raw.githubusercontent.com/${repo}/${branch}/apk.json`,
-    ];
-    return (Array.isArray(cfg.manifestUrls) && cfg.manifestUrls.length ? cfg.manifestUrls : defaults).filter(Boolean);
+    const repo = repoName();
+    const branch = branchName();
+    const fill = (tpl) => String(tpl).replace(/\{repo\}/g, repo).replace(/\{branch\}/g, branch);
+    const rawUrl = `https://raw.githubusercontent.com/${repo}/${branch}/apk.json`;
+    const explicit = (Array.isArray(cfg.manifestUrls) && cfg.manifestUrls.length
+      ? cfg.manifestUrls
+      : [`https://fastly.jsdelivr.net/gh/${repo}@${branch}/apk.json`, rawUrl]).map(fill);
+    const viaProxy = allProxyPrefixes().map((p) => `${p}${rawUrl}`);
+    return [...new Set([...explicit, ...viaProxy].filter(Boolean))];
+  }
+
+  /**
+   * 安装包候选：清单里的直链 + 给 GitHub 直链套上加速前缀。
+   * 顺序：jsDelivr（最快、免缓存问题，文件名带版本号）→ 各加速线路 → GitHub 直链。
+   */
+  function downloadCandidates(m) {
+    const proxies = downloadProxyPrefixes();
+    const out = [];
+    const add = (u) => { if (u && !out.includes(u)) out.push(u); };
+    for (const u of (m.apkUrls || [])) {
+      if (/^https:\/\/github\.com\//i.test(u)) {
+        // Release 资产：GitHub 直链国内基本不通，先套全部加速线路，再直连兜底
+        for (const p of proxies) add(`${p}${u}`);
+        add(u);
+      } else if (/^https:\/\/raw\.githubusercontent\.com\//i.test(u)) {
+        // builds 分支里的同一个文件 jsDelivr 已经覆盖，raw 只留前 4 条线路探测，别把候选撑爆
+        for (const p of proxies.slice(0, 4)) add(`${p}${u}`);
+        add(u);
+      } else {
+        add(u);
+      }
+    }
+    return out;
   }
 
   /**
@@ -155,23 +212,53 @@ export function createApkUpdater(meta = {}) {
    * 它返回的清单可能落后一版；只认它会让用户最多晚 12h 才看到新 APK。
    * 几个源都很小（<1KB），并发取完再比代价可以接受；全失败才算失败。
    */
+  /**
+   * 清单多源**并行**取，选 versionCode 最大的那份；一旦发现比当前安装版本更新的，
+   * 立刻返回（国内大量加速线路不能通，等所有死线路超时会让检查白等 5~6 秒）。
+   * jsDelivr 对分支文件有 ~12h 缓存，可能返回旧版本 —— 所以不能"第一个成功就返回"，
+   * 必须比较所有返回的版本号。
+   */
   async function fetchManifest() {
+    const repo = repoName();
+    const branch = branchName();
+    const sourceTimeout = Number(cfg.manifestTimeoutMs) || 5000;
     const jobs = manifestSources().map(async (url) => {
-      try { return { url, manifest: normalizeManifest(await fetchJson(url)) }; } catch (e) { return { url, error: e }; }
+      try { return { url, manifest: normalizeManifest(await fetchJson(url, sourceTimeout)) }; } catch (e) { return { url, error: e }; }
     });
     if (cfg.apiUrl) {
       jobs.push((async () => {
-        try { return { url: cfg.apiUrl, manifest: normalizeRelease(await fetchJson(cfg.apiUrl, 10000)) }; } catch (e) { return { url: cfg.apiUrl, error: e }; }
+        try { return { url: cfg.apiUrl, manifest: normalizeRelease(await fetchJson(cfg.apiUrl, sourceTimeout)) }; } catch (e) { return { url: cfg.apiUrl, error: e }; }
       })());
     }
-    const results = await Promise.all(jobs);
-    const ok = results.filter((r) => r.manifest).map((r) => r.manifest);
-    if (!ok.length) {
-      const firstErr = results.find((r) => r.error)?.error;
-      throw firstErr || new Error('没有可用的版本清单');
-    }
-    ok.sort((a, b) => b.versionCode - a.versionCode);
-    return ok[0];
+    return new Promise((resolve, reject) => {
+      let best = null;
+      let firstError = null;
+      let pending = jobs.length;
+      let done = false;
+      const finish = (value, error) => {
+        if (done) return;
+        done = true;
+        if (value) resolve(value); else reject(error || new Error('没有可用的版本清单'));
+      };
+      for (const job of jobs) {
+        job.then((res) => {
+          if (done) return;
+          if (res.manifest) {
+            if (!best || res.manifest.versionCode > best.versionCode) best = res.manifest;
+            // 已经确认「有比当前更新的版本」就不必等其余线路了
+            if (best.versionCode > currentBuild) { finish(best); return; }
+          } else if (res.error && !firstError) {
+            firstError = res.error;
+          }
+          pending -= 1;
+          if (pending === 0) finish(best, firstError);
+        }, (err) => {
+          if (!firstError) firstError = err;
+          pending -= 1;
+          if (pending === 0) finish(best, firstError);
+        });
+      }
+    });
   }
 
   function readPending() {
@@ -331,7 +418,7 @@ export function createApkUpdater(meta = {}) {
     if (!state.available || !state.manifest) return { status: 'no-update' };
     if (state.phase === 'downloading') return { status: 'busy' };
     const m = state.manifest;
-    const urls = (m.apkUrls || []).slice();
+    const urls = downloadCandidates(m);
     if (!urls.length) {
       state.error = '清单里没有下载地址';
       state.phase = 'error';

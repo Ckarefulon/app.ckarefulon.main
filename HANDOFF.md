@@ -64,10 +64,12 @@
   自动检查开关落盘 `ck.update.autocheck`。只在站点页面显示，壳启动页不摆
 - `src/update/apk.js` + `CkApkPlugin`：App 客户端（APK）更新。CI 每次出包把 APK 与
   `apk.json` force-push 到孤儿 `builds` 分支 → jsDelivr 加速（国内 GitHub 太慢）；
-  客户端按 jsDelivr → raw → GitHub API 取清单，按 apkUrls 逐个源下载（原生线程、
-  sha256 校验、JS 400ms 轮询 `status()`），安装走 FileProvider + 系统安装器；
-  Android 8+ 未授权「安装未知应用」时先跳设置。进度与内容更新共用悬浮球，
-  有客户端新版时球变「↑」，点开更新管理里有独立「App 客户端」区块
+  但 jsDelivr 对分支清单缓存约 12h、直连 raw/api 基本不通，所以清单用
+  **jsDelivr + `proxyPrefixes` 里 24 条 GitHub 加速线路并行探测、取 versionCode 最大**
+  （发现比当前新就立刻返回，不等死线路）；安装包优先 jsDelivr，失败给 GitHub 直链套
+  `downloadProxyPrefixes` 前缀逐个源下载（原生线程、sha256 校验、JS 400ms 轮询
+  `status()`），安装走 FileProvider + 系统安装器；Android 8+ 未授权「安装未知应用」时
+  先跳设置。进度与内容更新共用悬浮球，有客户端新版时球变「↑」
 - `src/update/updater.js`：更新检查 = 原生 HTTP 取 `<base>/index.html` 的 ETag/Last-Modified 对比
   localStorage；有变化 → 后台整站重新预缓存（**断点续传**：进度存 `ck.update.progress`，
   中断后只补未下完的文件；部分失败 60s 自动重试）→ 全量下完才提示刷新
@@ -336,9 +338,13 @@ onlineFallbacks（在线模式按钮）、签名信息。`scripts/write-config.m
   或直接重新克隆。
 - **客户端更新不能只给 GitHub Releases 链接（2026-11 加，国内必踩）**：GitHub 的
   Release 资产在国内经常几十 KB/s 甚至连不上。现在的做法：CI 额外 force-push 一个
-  孤儿 `builds` 分支（`apk.json` + `apk/*.apk`），客户端优先从 jsDelivr 读；raw 与
-  Release 资产作后备。几条别踩的：① jsDelivr 对**分支文件**缓存约 12h，所以安装包
-  文件名带 `versionCode`（URL 每次都是新的），清单本身滞后由 raw/API 补；
+  孤儿 `builds` 分支（`apk.json` + `apk/*.apk`），客户端优先从 jsDelivr 读；清单再用
+  24 条 GitHub 加速线路（`ota.apkUpdate.proxyPrefixes`）**并行探测取最大版本**，
+  安装包失败时给 GitHub 直链套 `downloadProxyPrefixes` 前缀换源。几条别踩的：
+  ① jsDelivr 对**分支文件**缓存约 12h（实测 `purge.jsdelivr.net` 对分支清单**无效**），
+  所以安装包文件名带 `versionCode`（URL 每次都是新的），清单滞后必须由加速线路补；
+  ② 清单必须「全部返回后再比版本」，不能第一个成功就用（否则 12h 内看不到新版）；
+  但**一旦某条线路返回比当前新的版本就可以立刻返回**，否则国内 24 条线路里总有几条要拖 5~8s；
   ② jsDelivr 单文件上限 20MB（APK ~5MB，安全）；③ 客户端只认 `versionCode` 递增；
   ④ 换过签名证书的包无法覆盖安装（系统行为，必须卸载重装，见 §7 历史）；
   ⑤ Actions 的「发布 builds 分支」步骤需要 `contents: write`，push 孤儿分支

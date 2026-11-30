@@ -34,6 +34,20 @@ builds
 }
 ```
 
+**国内网络策略（2026-11 加）**：直连 `raw.githubusercontent.com` / `api.github.com` 基本不通，
+而 jsDelivr 对分支文件的缓存约 12h（清单可能落后一版）。所以客户端不赌单一线路：
+
+- 清单：`jsDelivr` + `app.config.json → ota.apkUpdate.proxyPrefixes` 里的 **24 条 GitHub 加速线路**
+  （前缀式，如 `https://gh-proxy.com/https://raw.githubusercontent.com/...`）**并行探测**，
+  **取 versionCode 最大的那份**；一旦发现比当前安装版更新的，立刻返回，不等死线路超时。
+- 安装包：优先 `jsDelivr`（文件名带 versionCode，不受分支清单缓存影响）；
+  失败后给 GitHub 直链套加速前缀（`downloadProxyPrefixes`，精选可用线路），逐个源尝试。
+- 面板会显示「源 x/y」，下载失败可换线路重试；「浏览器下载」是最后兜底。
+
+线路列表是可配置的：`ota.apkUpdate.proxyPrefixes`（清单探测用全部）、
+`downloadProxyPrefixes`（安装包用，精选响应快的）。某些线路会 403/404/超时，属正常，
+并行探测会自动跳过。
+
 为什么是分支而不是 Release 资产：
 
 - **jsDelivr 只加速仓库文件，不加速 Release 资产**；GitHub Release 在国内经常几十 KB/s
