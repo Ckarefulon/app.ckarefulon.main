@@ -7,7 +7,7 @@
 | 打包成 APK | **Capacitor 8** 原生壳（WebView + 6 个原生插件），包名 `app.ckarefulon.main` |
 | 自动更新 | **Service Worker 直连仓库**：网页内容直接从你的 repo 拉取并缓存，push 之后 App 自动拿到新版，**零发布步骤、不用重装 APK** |
 | 更新提示 | 下载时右下角一颗**可拖动的悬浮球（球边框就是进度环）**，点它进「更新管理」：暂停/继续、立即刷新、自动检查开关 |
-| 客户端更新 | 原生层变了：App 内检查新 APK（jsDelivr + 24 条 GitHub 加速线路多源）→ 下载/校验/系统安装，进度共用悬浮球 |
+| 客户端更新 | 原生层变了：App 内检查新 APK（jsDelivr + 24 条 GitHub 加速线路多源，下载后校验签名）→ 安装，进度共用悬浮球 |
 | 离线使用 | 首启缓存落盘（Cache Storage），之后完全离线；CDN 依赖（supabase-js / jszip / tailwind / lucide / ts-fsrs）也一并缓存 |
 | 网页下载/导出 | 站内 `a[download]` / `blob:` / `data:`（如 DarkPDF 导出 PDF）落到手机「下载」目录；同源走页面+离线缓存，跨域走系统下载器 |
 | 内容源 | **jsDelivr（国内快）→ Netlify（自建镜像）** 自动回落；任一可用即可；全不可用时启动页提供"在线模式（Netlify）"按钮 |
