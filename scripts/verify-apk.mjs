@@ -163,11 +163,24 @@ let apkCfg = null;
 try { apkCfg = apkCfgBytes ? JSON.parse(apkCfgBytes.toString('utf8')) : null; } catch (e) { /* noop */ }
 const wantCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'capacitor.config.json'), 'utf8'));
 const cfgFresh = !!apkCfg && stable(apkCfg.android || {}) === stable(wantCfg.android || {});
-const staleFiles = ['index.html', 'sw.js', 'ckapp/ck-app.js', 'ckapp/ck-site.js'].filter((f) => {
+/**
+ * 包内运行时里的**构建戳**（`stamp`/`nativeBuild`/`version` 这类）。同一个源码
+ * 每构建一次这几个字段都不一样，所以比较前必须先抹掉 —— 否则「CI 出的包 + 本地
+ * 重新构建一次做校验」永远被判成「网页代码旧版」，只能靠在一个环境里造包又验包
+ * 才对得上（实际踩过：CI 出的 137 拿回本地校验，两条假 stale）。
+ * 抹掉之后剩下的就是真正的源码差异 —— 这条检查本来要防的就是它。
+ */
+const STAMP_RE = /(stamp|builtAt|nativeBuild|version)"?:\s*"[^"]*"/g;
+const normalizeRuntime = (buf) => (buf ? buf.toString('utf8').replace(STAMP_RE, '$1":""') : null);
+const isFresh = (f) => {
   const inApk = extractZip(apk, `assets/public/${f}`);
   const src = path.join(paths.www, f);
-  return !inApk || !fs.existsSync(src) || !inApk.equals(fs.readFileSync(src));
-});
+  if (!inApk || !fs.existsSync(src)) return false;
+  if (inApk.equals(fs.readFileSync(src))) return true;
+  // 字节不同：可能是构建戳不同（CI vs 本地），抹掉戳后再比一次
+  return normalizeRuntime(inApk) === normalizeRuntime(fs.readFileSync(src));
+};
+const staleFiles = ['index.html', 'sw.js', 'ckapp/ck-app.js', 'ckapp/ck-site.js'].filter((f) => !isFresh(f));
 
 /* ------------------------------ 断言 ------------------------------ */
 const checks = [

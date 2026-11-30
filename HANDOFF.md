@@ -4,7 +4,10 @@
 > 它的工作环境是 **GitHub Codespace**（`.devcontainer/`，见 §3「环境注意」）。
 > 旧仓库：https://gitlink.org.cn/Careful_S/transit（2026-10 由 `tmp` 改名；里面是 `ckarefulon-app/` 子目录形式，
 > **已落后**：没有 `.devcontainer/`、README 仍是「放进站点仓库」的旧口径，**不要再往那边同步**）
-> 状态基线：APK `release/Ckarefulon-1.0.1-136-release.apk`（versionCode 136，签名 CN=Ckarefulon，证书 `4b164aa5…`，v1+v2+v3）
+> 状态基线：APK `release/Ckarefulon-1.0.1-137-release.apk`（versionCode 137，签名 CN=Ckarefulon，证书 `4b164aa5…`，v1+v2+v3，
+> sha256 `e3b0840a…`；**CI `Build Android APK` 出的包**，Release 标签 `apk-1.0.1-137`）
+> 137 = 136 + CI 自增版本（137 与 136 的运行时内容相同，137 只是 CI 对 136 那次 push 自动 +1 出的包；
+> 本地手工出的 136 与它**只差构建戳**，装哪个都一样）。
 > 136 = 135 + **魔方蓝牙跨页续连**（站内换页不再断连、新页面自动接回；退到 `/Cube/` 目录页 /
 > 站点其他区域 / App 切后台满 1 分钟才断，1 分钟内回来还续得上）。见 §2 与 docs/蓝牙BLE.md §7。
 > **这一版必须出 APK**：站点页面的运行时是 APK 里的 `www/ckapp/ck-site.js`，OTA 内容更新换不掉它；
@@ -147,6 +150,12 @@ onlineFallbacks（在线模式按钮）、签名信息。`scripts/write-config.m
   ⚠️ **多份运行时**：壳启动页（role=shell）和站点页（role=bundle）可能同处一个 window
   （`document.write` 落地不换 window），各有各的定时器 —— 宽限到点必须重读 localStorage
   再决定断不断，否则会把站点页刚撤销的宽限又断一次（utest 有回归用例）。
+- **`verify-apk` 的「网页代码与当前构建一致」必须忽略构建戳**（2026-11 踩）：
+  `ck-app.js`/`ck-site.js` 里嵌了 `stamp`/`builtAt`/`nativeBuild`/`version` 四个字段，
+  同一个源码在 CI 和本地各构建一次，字节必然不同。以前逐字节硬比，导致
+  「CI 出的包拿回本地校验」永远报两条假 stale，只能在一个环境里造包又验包。
+  现在先逐字节比，不同再**抹掉这四个字段**比一次；真正的源码差异照样会报红
+  （已用「往 www 里追加一行」验证过仍然 fail）。
 - **App 切后台时 JS 定时器不会被暂停**：Capacitor `shouldKeepRunning()` 默认 `true`，
   `MockCordovaWebViewImpl.handlePause(keepRunning=true)` 不会 `setPaused`。所以「后台满
   1 分钟断开」用 JS 定时器就够，**不要**为它加原生计时器（真加了反而多一条要维护的 native 路径）。
@@ -455,7 +464,7 @@ onlineFallbacks（在线模式按钮）、签名信息。`scripts/write-config.m
 
 ## 6. 待验证
 
-- **136 尚未收到用户真机回执**（2026-11-30 发布，135 + 魔方蓝牙跨页续连）。重点验：
+- **137 / 136 尚未收到用户真机回执**（2026-11-30 发布，135 + 魔方蓝牙跨页续连；两版运行时相同）。重点验：
   ① **换页不断连**：连上魔方后在 Analyzer / Cross / Formula / Music / Trainer 之间来回跳，
      每个页面都应**自动变成已连接**（不出设备选择器），转动照常上报、计时台/公式页都能用；
   ② **1 分钟宽限**：退到 `/Cube/` 目录页 → 1 分钟后真断开（另开一台手机或看魔方灯确认）；
@@ -465,7 +474,7 @@ onlineFallbacks（在线模式按钮）、签名信息。`scripts/write-config.m
   ⑤ 旧站点/新站点都能装：站点侧改动只加了一个静默模块，老 APK 上不生效。
 
 - **135 尚未收到用户真机回执**（2026-11-30 发布，134 + GitHub 加速线路 + 签名兜底）。重点验：
-  ① 更新管理「客户端更新」应显示「已是最新」；下次 136 出来时**经加速线路**能发现并下载
+  ① 更新管理「客户端更新」应显示「已是最新」；下次出新版时**经加速线路**能发现并下载
      （本机实测：134 客户端用当前源码，在 jsDelivr 清单仍为 133 的情况下，353ms 内从加速线路拿到 135）；
   ② 下载完成后若安装包签名/包名不符会被拒绝安装（已加 certSha256 校验）；
   ③ 「浏览器下载」兜底应打开加速线路的 Release 页（直连 GitHub 页面在国内打不开）。
