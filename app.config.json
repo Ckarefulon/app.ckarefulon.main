@@ -190,7 +190,9 @@
       ],
       "releasesUrl": "https://github.com/Ckarefulon/app.ckarefulon.main/releases/latest",
       "certSha256": "4b164aa552e1af52bf171ebece28fa6c304b3bc20b9a0cc37bb9e05e5e0eafb9",
-      "comment-cert": "下载的 APK 必须由这个证书签名才允许安装（加速线路是第三方中转，防中间人替换）"
+      "comment-cert": "下载的 APK 必须由这个证书签名才允许安装（加速线路是第三方中转，防中间人替换）",
+      "releasesProxyUrl": "https://gh-proxy.com/https://github.com/Ckarefulon/app.ckarefulon.main/releases/latest",
+      "comment-releasesProxyUrl": "「浏览器下载」兜底走加速线路，直连 GitHub 页面在国内可能打不开"
     },
     "keepReleases": 3
   },

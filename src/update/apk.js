@@ -97,7 +97,8 @@ export function createApkUpdater(meta = {}) {
   const enabled = cfg.enabled !== false && native();
   const currentBuild = Number(meta.nativeBuild) || 0;
   const currentVersion = String(meta.nativeVersion || '');
-  const releasesUrl = cfg.releasesUrl || meta.ota?.apkReleasesUrl || '';
+  // 「浏览器下载」兜底：优先走加速线路（直连 github.com 的 release 页在国内经常打不开）
+  const releasesUrl = cfg.releasesProxyUrl || cfg.releasesUrl || meta.ota?.apkReleasesUrl || '';
   const state = {
     /** idle | checking | available | downloading | downloaded | error */
     phase: 'idle',
