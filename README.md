@@ -12,7 +12,7 @@
 | 网页下载/导出 | 站内 `a[download]` / `blob:` / `data:`（如 DarkPDF 导出 PDF）落到手机「下载」目录；同源走页面+离线缓存，跨域走系统下载器 |
 | 内容源 | **jsDelivr（国内快）→ Netlify（自建镜像）** 自动回落；任一可用即可；全不可用时启动页提供"在线模式（Netlify）"按钮 |
 | 签名 | PKCS12 keystore，别名 / 证书主体均为 **Ckarefulon**（v1+v2+v3 签名） |
-| 蓝牙 | **Web Bluetooth → 原生 BLE 桥**：站点里的 GAN / Giiker / Moyu / GoCube / QiYi 魔方代码一行不改即可在 App 里连蓝牙 |
+| 蓝牙 | **Web Bluetooth → 原生 BLE 桥**：站点里的 GAN / Giiker / Moyu / GoCube / QiYi 魔方代码一行不改即可在 App 里连蓝牙；**魔方工具页之间切换不断连**（自动接回上次那台设备，离开魔方区/切后台满 1 分钟才断） |
 | APK 体积 | **≈ 4.9 MB**（壳只有 88 KB 网页资源，站点内容不进 APK） |
 
 ---
@@ -170,7 +170,7 @@ adb install -r release/Ckarefulon-latest-release.apk
 
 | 闸门 | 命令 | 作用 | 失败后果 |
 | --- | --- | --- | --- |
-| 离线单元 | `npm run utest` | vm 拉起 sw.js + precache，覆盖蓝牙就绪判定 / MIME 归一化 / 镜像兜底 / 原生桥 / 跨域兜底（135 项） | **阻断出包** |
+| 离线单元 | `npm run utest` | vm 拉起 sw.js + precache，覆盖蓝牙就绪判定 / 跨页蓝牙会话 / MIME 归一化 / 镜像兜底 / 原生桥 / 跨域兜底（180 项） | **阻断出包** |
 | 真网功能测试 | `npm run ptest` | 真下载全部首屏核心 + vendor（多传输链），并验证"下载→入缓存回执"链路 | **阻断出包**（离线环境自动跳过） |
 | 冒烟测试 | `npm run smoke` | 在 jsdom 里真实执行壳运行时（壳角色 + 站点角色），任何 ReferenceError/TypeError/启动失败即失败 | **阻断出包** |
 | 端到端 | `node scripts/e2e.mjs` | 真浏览器（headless Chrome）三阶段：有网首启进首页 / 断网 reload 进首页 / 点目录卡片进真实站点页 | **阻断出包**（未装浏览器时跳过并警告） |
@@ -205,7 +205,7 @@ adb install -r release/Ckarefulon-latest-release.apk
 - `docs/OTA更新机制.md` — 版本规则、清单字段、回滚、多镜像、故障排查
 - `docs/下载与导出.md` — 网页下载/导出的三条通道、权限、文件位置与排查
 - `docs/客户端APK更新.md` — 客户端（APK）更新的 builds 清单、多源下载、安装权限
-- `docs/蓝牙BLE.md` — Web Bluetooth 桥接 API 对照、权限、调试
+- `docs/蓝牙BLE.md` — Web Bluetooth 桥接 API 对照、权限、调试、跨页续连（§7）
 - `docs/签名与发布.md` — keystore 管理、CI Secrets、Gitee 令牌
 - `docs/本地构建.md` — 环境要求与常见报错
 

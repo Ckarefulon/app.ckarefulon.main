@@ -1,7 +1,7 @@
 {
-  "apk": "Ckarefulon-1.0.1-134-release.apk",
-  "bytes": 5177886,
-  "sha256": "0e7482e62f02f5ec825da3c5bcdfdddcf07774fea7f2cb8cb32edd80453822c6",
+  "apk": "Ckarefulon-1.0.1-136-release.apk",
+  "bytes": 5218389,
+  "sha256": "a6c4acb8269f41c9d9ee8cae50532b40848db40d6c3c0290c30b7620f779c526",
   "signer": {
     "verified": true,
     "schemes": [
@@ -13,7 +13,7 @@
   },
   "info": {
     "package": "app.ckarefulon.main",
-    "versionCode": "134",
+    "versionCode": "136",
     "versionName": "1.0.1",
     "minSdk": "24",
     "targetSdk": "36",
@@ -21,6 +21,8 @@
     "permissions": [
       "android.permission.INTERNET",
       "android.permission.ACCESS_NETWORK_STATE",
+      "android.permission.WRITE_EXTERNAL_STORAGE",
+      "android.permission.REQUEST_INSTALL_PACKAGES",
       "android.permission.BLUETOOTH_SCAN",
       "android.permission.BLUETOOTH_CONNECT",
       "android.permission.BLUETOOTH",
@@ -30,7 +32,8 @@
       "android.permission.WAKE_LOCK",
       "android.permission.RECEIVE_BOOT_COMPLETED",
       "android.permission.FOREGROUND_SERVICE",
-      "app.ckarefulon.main.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+      "app.ckarefulon.main.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+      "android.permission.READ_EXTERNAL_STORAGE"
     ],
     "features": [
       "android.hardware.bluetooth",
@@ -58,7 +61,7 @@
       "ok": true
     },
     {
-      "name": "versionCode = 134",
+      "name": "versionCode = 136",
       "ok": true
     },
     {
@@ -104,11 +107,11 @@
   ],
   "shell": {
     "files": 9,
-    "bytes": 274693
+    "bytes": 375693
   },
   "freshness": {
     "config": true,
     "staleFiles": []
   },
-  "verifiedAt": "2026-11-23T03:27:09.222Z"
+  "verifiedAt": "2026-11-30T12:13:26.166Z"
 }

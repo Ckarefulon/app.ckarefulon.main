@@ -93,3 +93,63 @@ navigator.bluetooth.__ckPolyfill   // true 表示当前走的是原生桥
 - `watchAdvertisements` 依赖持续扫描；Android 对扫描频率有限流（30 秒内最多 5 次启停），壳用单例 ScanHub 复用同一次扫描来规避。
 - 未实现：`BluetoothUUID` 常量表、`device.forget()` 的系统级解绑（仅本地清理）、周期性广播（Periodic Advertising）。
 - 经典蓝牙（SPP 串口）未启用；如以后需要，加装 `@capacitor-community/bluetooth-classic` 之类的插件并在权限块里补充。
+
+## 7. 跨页会话：站内换页不断蓝牙（136）
+
+**产品口径**（2026-11 与用户确认）：
+
+| 场景 | 行为 |
+| --- | --- |
+| 5 个魔方工具页之间互跳（Analyzer / Cross / Formula / Music / Trainer，含 `Formula/Classic`） | **不断开**，新页面自动接回来 |
+| 退到 `/Cube/` 目录页、站点其他区域 | 开始 1 分钟宽限，到点断开；1 分钟内回魔方区则撤销宽限 |
+| App 切后台 | 同上：满 1 分钟断开（回到前台仍在魔方区则撤销） |
+| 用户点「断开」/ 魔方掉线 | 立刻断开，并作废会话（下个页面不会再接回来） |
+
+**为什么原来会「一跳页就断」**：站点是一个页面一个文档，魔方页之间互跳 = 换文档，
+旧页面的 JS 上下文整体销毁。但**原生那条 GATT 链路并没有断** ——
+`@capacitor-community/bluetooth-le` 的连接挂在 Bridge 的插件实例上，
+换文档只走 `Bridge.reset()` → `removeAllListeners()`（插件对象、`deviceMap`、
+GATT 都还在）。所以断掉的只是「页面对这条连接的认知」。
+
+**实现**（`src/ble/session.js` + polyfill，站点侧只需一行接入）：
+1. **记住设备**：polyfill 在 `gatt.connect()` 成功后把 `{id, name}` 写进
+   `localStorage['ck-ble-session-v1']`；`gatt.disconnect()` 与 `gattserverdisconnected`
+   都会清掉它。
+2. **接回来**：新页面里站点的 `requestDevice()` 先问会话 —— 命中就直接把同一台
+   `CkBluetoothDevice` 交回去，**不弹选择器、不扫描**；`gatt.connect()` 走原生
+   `connect()`，设备已连接时插件返回 `Already connected.`（resolve），
+   服务列表用的是 `bluetoothGatt.services` 缓存。站点拿到设备后照常跑自己的
+   `init`（重新 `startNotifications`、重新握手），所以各家协议实现零改动。
+   filters 里带名字/名字前缀时必须真的匹配，只按服务/厂商 ID 过滤时信任会话。
+3. **自动触发**：站点共用模块 `/Cube/assets/bluetooth/ble-resume.js` 暴露
+   `CkBleResume.attach(connect)`，各魔方页在自己的蓝牙初始化末尾调一行；
+   壳判定「本页在魔方区 + 会话还活着」就回调**页面自己的连接函数** ——
+   UI（按钮/状态点/设备名）走原本那条路，不会出现「连着却显示未连接」。
+   浏览器里没有壳时本模块全程静默。
+4. **宽限**：存的是**绝对截止时间**（不是只靠 `setTimeout`），因为换页会把页面
+   定时器一起带走；任何一页加载先对账，到期当场断。App 切后台靠
+   `App.addListener('appStateChange')` 起 1 分钟宽限 —— Capacitor 的
+   `KeepRunning` 默认为 true（`MockCordovaWebViewImpl.handlePause` 不会
+   `setPaused`），后台 JS 定时器照跑，不需要额外的原生计时器。
+5. **多份运行时要当心**：壳启动页（role=shell）和站点页（role=bundle）可能在
+   **同一个 window** 里各跑一份运行时（`document.write` 落地不换 window）。
+   宽限到点时必须**重新读 localStorage** 再决定断不断，否则启动页那份的定时器
+   会把站点页刚撤销的宽限又断一次（`utest.mjs` 有专门一条回归：多份运行时）。
+
+**调试**：
+
+```js
+CkApp.bluetooth.session.snapshot()   // { device, deadline, graceMsLeft, zone, attachState }
+CkApp.bluetooth.session.release()    // 立刻断开
+CkBleResume.snapshot()               // 站点侧读到的同一份快照
+```
+
+日志前缀 `[ck-ble]`。
+
+**真机必验**（只有真机能确认）：
+① 连上魔方 → 在 5 个工具页之间来回跳 → 每页都应**自动显示已连接**（不出选择器、
+   不弹「已恢复上次的魔方连接」以外的打扰），转动照常上报；
+② 跳到 `/Cube/` 目录页 → 1 分钟后魔方断开（灯/另一台手机可验证）；
+   1 分钟内回到工具页 → 连接还在，且自动接回；
+③ App 切后台满 1 分钟 → 断开；不满 1 分钟回来 → 仍连着；
+④ 点「断开」后再进另一个工具页 → **不应**自动接回（会话已作废）。

@@ -20,6 +20,7 @@
 
 import { BleClient, ScanMode } from '@capacitor-community/bluetooth-le';
 import { CkUI } from '../ui/ck-ui.js';
+import { BleSession } from './session.js';
 
 /* ============================ 工具函数 ============================ */
 
@@ -518,6 +519,9 @@ class CkBluetoothRemoteGATTServer {
         );
         this.connected = true;
         this._services = null;
+        // 跨页会话：把「连的是哪台」记下来，站内换页时下一个页面据此接回去
+        // （见 ./session.js）。原生链路本身在换文档时不断，断的只是页面认知。
+        BleSession.remember(this.device);
         return this;
       } catch (err) {
         this.connected = false;
@@ -533,6 +537,8 @@ class CkBluetoothRemoteGATTServer {
     if (!this.connected) return;
     this.connected = false;
     this._services = null;
+    // 用户主动断开：会话作废，下一个页面不该再把它接回来
+    BleSession.forget(this.device.deviceId);
     BleClient.disconnect(this.device.deviceId).catch(() => {});
   }
 
@@ -540,6 +546,8 @@ class CkBluetoothRemoteGATTServer {
     if (!this.connected) return;
     this.connected = false;
     this._services = null;
+    // 掉线（魔方关机 / 走远）：会话同样作废
+    BleSession.forget(this.device.deviceId);
     this.device._dispatch('gattserverdisconnected', { device: this.device });
   }
 
@@ -663,6 +671,43 @@ class CkBluetoothDevice extends Emitter {
 /* ============================ navigator.bluetooth ============================ */
 
 let activePicker = null;
+let _restoreToastShown = false;
+
+/**
+ * 跨页会话接回（见 ./session.js）
+ * 上一个魔方页连过的设备还活着、且与本次 filters 对得上 → 直接把设备交回去，
+ * 不弹选择器、不扫描。站点拿到设备后照常走自己的 init（重新订通知、重新握手），
+ * 所以各家的协议实现一行都不用改。
+ * @returns {Promise<CkBluetoothDevice|null>}
+ */
+async function resumeFromSession(matcher) {
+  const dev = BleSession.device();
+  if (!dev) return null;
+  const fake = { device: { deviceId: dev.id, name: dev.name }, localName: dev.name, uuids: [] };
+  /**
+   * 能不能认出「这就是上次那台」：
+   *   · filters 只按服务 / 厂商 ID 过滤（没有名字条件）：认不出，但**信任会话**
+   *     —— 能走到这里说明这台设备本来就是本 App 连上的（部分魔方广播里不带名字，
+   *     站点才用 servFilters 兜底，靠名字去比必然对不上）；
+   *   · filters 里写了名字 / 名字前缀：必须真的对得上，否则就是换了另一类魔方
+   *     （比如上次连的是 GAN，这页只认 Giiker），老实弹选择器让用户选。
+   */
+  const hasNameFilters = !!(matcher.names.length || matcher.prefixes.length);
+  if (!(matcher.acceptAll || !hasNameFilters || matcher.matches(fake))) return null;
+
+  const live = await BleSession.ensureLive();
+  if (!live) return null;
+
+  const device = KNOWN_DEVICES.get(live.id) ||
+    new CkBluetoothDevice({ deviceId: live.id, name: live.name, localName: live.name });
+  if (live.name) device.name = live.name;
+  device._restored = true;
+  if (!_restoreToastShown) {
+    _restoreToastShown = true;
+    try { CkUI.toast(`已恢复上次的魔方连接${live.name ? '：' + live.name : ''}`, { type: 'info', timeout: 2200 }); } catch (e) { /* noop */ }
+  }
+  return device;
+}
 
 async function requestDevice(options = {}) {
   await ensureReady();
@@ -673,6 +718,10 @@ async function requestDevice(options = {}) {
 
   const matcher = buildMatcher(options);
   const wanted = describeWanted(options);
+
+  // ① 跨页会话优先：站内换页过来时，连接还是热的，别让用户再选一次设备
+  const resumed = await resumeFromSession(matcher);
+  if (resumed) return resumed;
 
   const picker = CkUI.devicePicker({
     title: '选择蓝牙设备',
@@ -840,6 +889,8 @@ export const CkBle = {
   dataViewToHex,
   ScanHub,
   BleClient,
+  /** 跨页会话：换页续连 / 1 分钟宽限 / 探活（见 ./session.js） */
+  session: BleSession,
 };
 
 export default CkBle;

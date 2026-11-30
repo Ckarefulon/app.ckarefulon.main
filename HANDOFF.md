@@ -4,7 +4,13 @@
 > 它的工作环境是 **GitHub Codespace**（`.devcontainer/`，见 §3「环境注意」）。
 > 旧仓库：https://gitlink.org.cn/Careful_S/transit（2026-10 由 `tmp` 改名；里面是 `ckarefulon-app/` 子目录形式，
 > **已落后**：没有 `.devcontainer/`、README 仍是「放进站点仓库」的旧口径，**不要再往那边同步**）
-> 状态基线：APK `release/Ckarefulon-1.0.1-135-release.apk`（versionCode 135，签名 CN=Ckarefulon，证书 `4b164aa5…`，v1+v2+v3）
+> 状态基线：APK `release/Ckarefulon-1.0.1-136-release.apk`（versionCode 136，签名 CN=Ckarefulon，证书 `4b164aa5…`，v1+v2+v3）
+> 136 = 135 + **魔方蓝牙跨页续连**（站内换页不再断连、新页面自动接回；退到 `/Cube/` 目录页 /
+> 站点其他区域 / App 切后台满 1 分钟才断，1 分钟内回来还续得上）。见 §2 与 docs/蓝牙BLE.md §7。
+> **这一版必须出 APK**：站点页面的运行时是 APK 里的 `www/ckapp/ck-site.js`，OTA 内容更新换不掉它；
+> 站点侧另外加了一个共用模块 `/Cube/assets/bluetooth/ble-resume.js`（旧的 135 装上新站点只是不自动续连，
+> 手动连接行为不变）。
+> 上一版基线：`release/Ckarefulon-1.0.1-135-release.apk`（versionCode 135，证书同上）
 > 135 = 134 + 客户端更新走 24 条 GitHub 加速线路（并行取最新清单、安装包多源换线、
 > 下载后校验签名指纹）。**133/134 没有这些线路，国内可能发现不了 135，需手动装一次 135；
 > 从 135 起后续都能在 App 内更新。**
@@ -55,6 +61,11 @@
     后台并发池(4)预缓存全站（清单构建时嵌入 `SW_META.allPaths`）
 - `src/ble/web-bluetooth-polyfill.js`：Web Bluetooth → `@capacitor-community/bluetooth-le` 原生桥
   （站点魔方代码零修改；requestDevice 自绘选择器、watchAdvertisements 用扫描模拟、manufacturerData Map）
+- `src/ble/session.js`：**跨页蓝牙会话**（136）。站点换页 = 换文档，但原生 GATT 链路并不断
+  （插件实例挂在 Bridge 上，`Bridge.reset()` 只清 JS 监听）。这一层把「连的是哪台」记进
+  localStorage，新页面 `requestDevice()` 直接交回同一台设备（不弹选择器、不扫描），
+  并决定什么时候真断：魔方区（`/Cube/` 下的工具页）一直留，区外/切后台满 1 分钟断，
+  1 分钟内回来撤销宽限。站点侧只需一行 `CkBleResume.attach(connect)`。详见 docs/蓝牙BLE.md §7
 - `src/net/downloads.js` + `CkDownloadPlugin`：网页下载/导出接管。WebView 没有下载器，
   `a[download]` / `blob:` / `data:` 本来是静默失败的。现在：blob/data 与**同源** http(s)
   由页面 fetch 出字节后分块（4MB）交给原生 MediaStore（`下载/Ckarefulon/`，10+ 无需权限）；
@@ -85,6 +96,8 @@
 2. `scripts/utest.mjs`：离线单元检查（vm 拉起 sw.js + 真跑 precache），不联网不要浏览器，几秒出结果
    - 覆盖：**蓝牙桥就绪判定（`BleClient.isEnabled()` 裸布尔 vs `{value}` 两种形态、
      开关过渡期轮询、真没开时的引导链路、`getAvailability` 的适配器语义）** /
+     **跨页蓝牙会话（魔方区判定 / 离开与切后台的 1 分钟宽限 / 到期当场断 / 自动接续只在
+     区内的活会话上触发 / 多份运行时不会重复误断）** /
      出站 MIME 归一化 / opaque 透传 / 目录页识别 / **vendor 直连不通时走国内镜像且缓存键仍是原始 CDN 地址** /
      **HTML 请求跳过 `html:false` 的源（jsDelivr 不发 .html）** / **页面原生通道桥（miss → 广播 ck-fetch-native → 页面代取 → 注入入缓存服务；页面不回则照旧兜底）**
    - 依赖 `.build/sw-meta.json`（先跑 `npm run bundle:js`），缺失时跳过
@@ -121,6 +134,18 @@
 onlineFallbacks（在线模式按钮）、签名信息。`scripts/write-config.mjs` 由此生成 capacitor.config.json。
 
 ## 5. 已知历史事故点（改代码时别踩）
+
+- **「换个魔方页就当断开」不是原生断了，是页面认知断了**（136 修）：
+  `@capacitor-community/bluetooth-le` 的连接挂在 Bridge 的插件实例上（`deviceMap` +
+  `BluetoothGatt`），换文档只走 `Bridge.reset()` → `removeAllListeners()`。所以站内换页
+  后链路还在，只是新页面不知道。修法见 `src/ble/session.js`（会话 + 自动接续 + 宽限）。
+  ⚠️ 别再往「换页时先 stop()」那个方向改：那会真的把魔方踢下线。
+  ⚠️ **多份运行时**：壳启动页（role=shell）和站点页（role=bundle）可能同处一个 window
+  （`document.write` 落地不换 window），各有各的定时器 —— 宽限到点必须重读 localStorage
+  再决定断不断，否则会把站点页刚撤销的宽限又断一次（utest 有回归用例）。
+- **App 切后台时 JS 定时器不会被暂停**：Capacitor `shouldKeepRunning()` 默认 `true`，
+  `MockCordovaWebViewImpl.handlePause(keepRunning=true)` 不会 `setPaused`。所以「后台满
+  1 分钟断开」用 JS 定时器就够，**不要**为它加原生计时器（真加了反而多一条要维护的 native 路径）。
 
 - sw.js 曾漏写 `contentTypeFor` → 全链路抛异常（jsdom 测不出，E2E 才能抓到）→ **sw.js 的任何改动必须跑 e2e**
 - 启动流程曾含 `location.replace('/')` 回退 → SW 未接管时落回壳 → 启动循环 → 现已零导航
@@ -425,6 +450,15 @@ onlineFallbacks（在线模式按钮）、签名信息。`scripts/write-config.m
   核对版本：`unzip -p release/Ckarefulon-app-kit.zip app-android/app.config.json | grep versionCode`
 
 ## 6. 待验证
+
+- **136 尚未收到用户真机回执**（2026-11-30 发布，135 + 魔方蓝牙跨页续连）。重点验：
+  ① **换页不断连**：连上魔方后在 Analyzer / Cross / Formula / Music / Trainer 之间来回跳，
+     每个页面都应**自动变成已连接**（不出设备选择器），转动照常上报、计时台/公式页都能用；
+  ② **1 分钟宽限**：退到 `/Cube/` 目录页 → 1 分钟后真断开（另开一台手机或看魔方灯确认）；
+     1 分钟内回到工具页 → 连接还在、自动接回；
+  ③ **切后台**：后台满 1 分钟断开；不满 1 分钟回来仍是已连接；
+  ④ **反例**：点「断开」后再进别的工具页 → 不应自动接回（会话已作废）。
+  ⑤ 旧站点/新站点都能装：站点侧改动只加了一个静默模块，老 APK 上不生效。
 
 - **135 尚未收到用户真机回执**（2026-11-30 发布，134 + GitHub 加速线路 + 签名兜底）。重点验：
   ① 更新管理「客户端更新」应显示「已是最新」；下次 136 出来时**经加速线路**能发现并下载

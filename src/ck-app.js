@@ -11,6 +11,7 @@ import { App } from '@capacitor/app';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { installWebBluetoothPolyfill, CkBle } from './ble/web-bluetooth-polyfill.js';
+import { BleSession } from './ble/session.js';
 import { createUpdater, humanSize } from './update/updater.js';
 import { createApkUpdater } from './update/apk.js';
 import { bootstrapShell } from './update/bootstrap.js';
@@ -235,6 +236,15 @@ async function main() {
 
   if (isNative) {
     installWebBluetoothPolyfill();
+    /**
+     * 跨页蓝牙会话的前后台口径（见 ble/session.js）：
+     * 切后台满 1 分钟断；回到前台时若还在魔方区就撤销宽限。
+     * 「离开魔方区」的宽限不在这里 —— 那是页面加载时对账的（session.init()），
+     * 因为换页会把页面里的定时器一起带走。
+     */
+    App.addListener('appStateChange', ({ isActive }) => {
+      try { BleSession.onAppState(!!isActive); } catch (e) { /* noop */ }
+    }).catch(() => {});
   }
   syncStatusBar();
   bindBackButton();

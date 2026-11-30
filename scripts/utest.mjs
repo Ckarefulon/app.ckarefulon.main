@@ -1145,5 +1145,210 @@ const { normalizeNativeBody } = await import(new URL('../src/net/precache.js', i
   globalThis.fetch = realFetch;
 }
 
+
+/* ============ 6) 跨页蓝牙会话：区域判定 / 1 分钟宽限 / 恢复策略 ============ */
+// 产品口径（2026-11 与用户确认）：魔方工具页之间互跳不断；退到 /Cube/ 目录页、
+// 站点其他区域或 App 切后台，满 1 分钟才断；1 分钟内回到魔方区就撤销宽限。
+// 这套判断全在 src/ble/session.js 里，出错的代价是「连接莫名其妙断了」或
+// 「永远不断、一直占着魔方」，所以单独钉一遍。
+{
+  const BLE_STUB = `
+    const S = globalThis.__BLE__;
+    export const BleClient = {
+      connect: (id, cb, opts) => S.connect(id, cb, opts),
+      disconnect: (id) => S.disconnect(id),
+      getConnectedDevices: (services) => S.getConnectedDevices(services),
+    };
+  `;
+
+  let n = 0;
+  const out = await esbuild.build({
+    stdin: {
+      contents: `import { BleSession, GRACE_MS, inCubeZone } from ${JSON.stringify(path.join(ROOT, 'src/ble/session.js'))};\n`
+        + `export { BleSession, GRACE_MS, inCubeZone };`,
+      resolveDir: ROOT,
+      loader: 'js',
+    },
+    bundle: true, format: 'esm', write: false, platform: 'neutral', logLevel: 'silent',
+    plugins: [{
+      name: 'ble-stub',
+      setup(b) {
+        b.onResolve({ filter: /@capacitor-community\/bluetooth-le/ }, () => ({ path: 'ble', namespace: 'stub' }));
+        b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: BLE_STUB, loader: 'js' }));
+      },
+    }],
+  });
+  const sessionFile = path.join(paths.build, 'ble-session-test.mjs');
+  fs.writeFileSync(sessionFile, out.outputFiles[0].text);
+
+  /** localStorage 桩（跨「页面加载」要保留 → 由调用方持有） */
+  function makeStorage(seed = {}) {
+    const map = new Map(Object.entries(seed));
+    return {
+      map,
+      getItem: (k) => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => { map.set(k, String(v)); },
+      removeItem: (k) => { map.delete(k); },
+    };
+  }
+
+  function makeBle({ connected = true, connectOk = true } = {}) {
+    const calls = { connect: [], disconnect: [], probe: 0 };
+    return {
+      calls,
+      connect: async (id) => { calls.connect.push(id); if (!connectOk) throw new Error('connect failed'); },
+      disconnect: async (id) => { calls.disconnect.push(id); },
+      getConnectedDevices: async () => { calls.probe++; return connected ? [{ deviceId: 'AA:BB:CC:DD:EE:FF' }] : []; },
+    };
+  }
+
+  /** 把除会话存储之外的浏览器全局装好；pathname 决定「在不在魔方区」 */
+  function bootBrowser({ pathname = '/Cube/Cross/', storage, ble }) {
+    globalThis.window = globalThis;
+    globalThis.location = { pathname };
+    globalThis.localStorage = storage;
+    globalThis.__BLE__ = ble;
+    globalThis.CkApp = undefined;
+    if (!globalThis.dispatchEvent) globalThis.dispatchEvent = () => true;
+    if (!globalThis.addEventListener) globalThis.addEventListener = () => {};
+    if (!globalThis.removeEventListener) globalThis.removeEventListener = () => {};
+  }
+
+  /** 模拟一次页面加载：同一份存储、指定 URL，重新求值一次 session.js */
+  const loadSession = async () => import(`${pathToFileURL(sessionFile).href}?case=${n++}`);
+
+  /* ① 区域判定：/Cube/ 下的具体页面才算魔方区 */
+  {
+    bootBrowser({ storage: makeStorage(), ble: makeBle(), pathname: '/' });
+    const mod = await loadSession();
+    check('区域：工具页算魔方区', mod.inCubeZone('/Cube/Analyzer/') && mod.inCubeZone('/cube/trainer/'));
+    check('区域：/Cube/ 目录页算区外', !mod.inCubeZone('/Cube/') && !mod.inCubeZone('/Cube'));
+    check('区域：站点其他页面算区外', !mod.inCubeZone('/') && !mod.inCubeZone('/Study/'));
+    check('宽限：默认 1 分钟', mod.GRACE_MS === 60000, String(mod.GRACE_MS));
+  }
+
+  /* ② 记住 / 忘记 / 跨页存活 */
+  {
+    const storage = makeStorage();
+    bootBrowser({ storage, ble: makeBle() });
+    const first = await loadSession();
+    first.BleSession.remember({ deviceId: 'AA:BB:CC:DD:EE:FF', name: 'GAN-123' });
+    check('会话：连上后就记住设备', first.BleSession.isLive() && first.BleSession.device().name === 'GAN-123');
+    check('会话：写进了 localStorage', !!storage.getItem('ck-ble-session-v1'));
+
+    bootBrowser({ storage, ble: makeBle() });
+    const second = await loadSession();
+    check('会话：换页后还在（新文档读得到）', second.BleSession.isLive() && second.BleSession.device().id === 'AA:BB:CC:DD:EE:FF');
+
+    second.BleSession.forget('AA:BB:CC:DD:EE:FF');
+    const third = await loadSession();
+    check('会话：主动断开后新页面不再接续', !third.BleSession.isLive(), JSON.stringify(storage.map.get('ck-ble-session-v1')));
+  }
+
+  /* ③ 离开魔方区 → 1 分钟宽限（持久化），回到魔方区 → 撤销 */
+  {
+    const storage = makeStorage({
+      'ck-ble-session-v1': JSON.stringify({ device: { id: 'AA:BB:CC:DD:EE:FF', name: '' }, deadline: 0, savedAt: Date.now() }),
+    });
+    bootBrowser({ storage, ble: makeBle(), pathname: '/Cube/' });
+    const mod = await loadSession();
+    const saved = JSON.parse(storage.getItem('ck-ble-session-v1'));
+    const left = saved.deadline - Date.now();
+    check('宽限：退到 /Cube/ 目录页后开始 1 分钟倒计时', left > 55000 && left <= 60000, `剩 ${left}ms`);
+    check('宽限：宽限期间会话仍是活的（1 分钟内回来能续）', mod.BleSession.isLive());
+
+    bootBrowser({ storage, ble: makeBle(), pathname: '/Cube/Formula/' });
+    const back = await loadSession();
+    const after = JSON.parse(storage.getItem('ck-ble-session-v1'));
+    check('宽限：1 分钟内回到魔方区就撤销', !after.deadline && back.BleSession.isLive(), String(after.deadline));
+  }
+
+  /* ④ 宽限到期：任何一页加载时当场断（换页会把定时器带走，靠的是持久化截止时间） */
+  {
+    const storage = makeStorage({
+      'ck-ble-session-v1': JSON.stringify({ device: { id: 'AA:BB:CC:DD:EE:FF', name: '' }, deadline: Date.now() - 1, savedAt: 0 }),
+    });
+    const ble = makeBle();
+    bootBrowser({ storage, ble, pathname: '/Cube/Cross/' });
+    const mod = await loadSession();
+    await new Promise((r) => setTimeout(r, 10));
+    check('宽限：到期后哪怕回到魔方区也断（不能拿旧会话硬续）', !mod.BleSession.isLive());
+    check('宽限：到期时真的调了原生断开', ble.calls.disconnect.includes('AA:BB:CC:DD:EE:FF'), JSON.stringify(ble.calls.disconnect));
+    check('宽限：断开后存储被清掉', !storage.getItem('ck-ble-session-v1'));
+  }
+
+  /* ⑤ 切后台满 1 分钟断；回前台且在魔方区就撤销宽限 */
+  {
+    const storage = makeStorage();
+    bootBrowser({ storage, ble: makeBle(), pathname: '/Cube/Trainer/' });
+    const mod = await loadSession();
+    mod.BleSession.remember({ deviceId: 'AA:BB:CC:DD:EE:FF', name: 'Giiker' });
+
+    mod.BleSession.onAppState(false);
+    const armed = JSON.parse(storage.getItem('ck-ble-session-v1')).deadline;
+    check('后台：切后台开始 1 分钟宽限', armed > Date.now() + 55000 && armed <= Date.now() + 60000);
+
+    mod.BleSession.onAppState(true);
+    check('后台：回到前台且仍在魔方区 → 宽限撤销', !JSON.parse(storage.getItem('ck-ble-session-v1')).deadline);
+    check('后台：撤销后会话仍然活着', mod.BleSession.isLive());
+  }
+
+  /* ⑥ 页面接续：在魔方区且会话活着才触发，页面自己那条连接函数被原样调用 */
+  {
+    const storage = makeStorage();
+    const ble = makeBle();
+    // 上一页（用户在那里连上的）→ 新的一页（应该自动接回来）
+    bootBrowser({ storage, ble, pathname: '/Cube/Cross/' });
+    const prev = await loadSession();
+    prev.BleSession.remember({ deviceId: 'AA:BB:CC:DD:EE:FF', name: 'GAN-123' });
+
+    bootBrowser({ storage, ble, pathname: '/Cube/Analyzer/' });
+    const mod = await loadSession();
+
+    let called = 0;
+    await mod.BleSession.attach(() => { called++; });
+    check('接续：魔方区里调用页面自己的连接函数', called === 1, String(called));
+    await mod.BleSession.attach(() => { called++; });
+    check('接续：同一页只接一次（重复 attach 不重复连）', called === 1, String(called));
+  }
+
+  /* ⑥b 同一个 window 里活着两份运行时（壳启动页 + 站点页，document.write 落地不换 window）：
+   *    站点那份撤销了宽限，启动页那份的定时器到点时不能被自己的旧内存骗着去断连 */
+  {
+    const storage = makeStorage();
+    const ble = makeBle();
+
+    bootBrowser({ storage, ble, pathname: '/' });     // 壳启动页：算区外，会起宽限
+    const shellSide = await loadSession();
+    shellSide.BleSession.remember({ deviceId: 'AA:BB:CC:DD:EE:FF', name: '' });
+    shellSide.BleSession.armGrace(30);                // 缩成 30ms，等它到点
+
+    bootBrowser({ storage, ble, pathname: '/Cube/Analyzer/' });
+    const siteSide = await loadSession();             // 站点页：在魔方区 → 撤销宽限
+    await new Promise((r) => setTimeout(r, 90));
+    check('多份运行时：启动页那份的定时器不会把已撤销的宽限再断一次',
+      ble.calls.disconnect.length === 0 && siteSide.BleSession.isLive(),
+      JSON.stringify(ble.calls.disconnect));
+  }
+
+  /* ⑦ 区外 / 无会话 / 会话已死：一律不接续（页面保持"未连接"，不弹选择器） */
+  {
+    const storage = makeStorage();
+    bootBrowser({ storage, ble: makeBle(), pathname: '/Cube/' });
+    const mod = await loadSession();
+    mod.BleSession.remember({ deviceId: 'AA:BB:CC:DD:EE:FF', name: '' });
+    let called = 0;
+    await mod.BleSession.attach(() => { called++; });
+    check('接续：区外不接续', called === 0, String(called));
+
+    const deadBle = makeBle({ connected: false, connectOk: false });
+    bootBrowser({ storage, ble: deadBle, pathname: '/Cube/Analyzer/' });
+    const deadMod = await loadSession();
+    await deadMod.BleSession.attach(() => { called++; });
+    check('接续：链路已经没了就不接（页面老实显示未连接）', called === 0, String(called));
+    check('接续：链路死透时会清掉会话', !deadMod.BleSession.isLive());
+  }
+}
+
 log.info(`utest：${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);
