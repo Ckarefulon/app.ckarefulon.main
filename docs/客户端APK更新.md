@@ -43,6 +43,9 @@ builds
 - 安装包：优先 `jsDelivr`（文件名带 versionCode，不受分支清单缓存影响）；
   失败后给 GitHub 直链套加速前缀（`downloadProxyPrefixes`，精选可用线路），逐个源尝试。
 - 面板会显示「源 x/y」，下载失败可换线路重试；「浏览器下载」是最后兜底。
+- **签名兜底（重要）**：加速线路是第三方中转，清单与 sha256 也可能被替换。下载完成后
+  原生插件会用 `ota.apkUpdate.certSha256`（发布证书 SHA-256）校验安装包签名与包名，
+  不一致直接拒绝安装 —— 即使清单被判成恶意，也签不出我们的证书。
 
 线路列表是可配置的：`ota.apkUpdate.proxyPrefixes`（清单探测用全部）、
 `downloadProxyPrefixes`（安装包用，精选响应快的）。某些线路会 403/404/超时，属正常，

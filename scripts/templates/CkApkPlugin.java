@@ -1,7 +1,10 @@
 package app.ckarefulon.main;
 
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
@@ -76,6 +79,7 @@ public class CkApkPlugin extends Plugin {
         }
         final String name = safeName(call.getString("name", "update.apk"));
         final String sha256 = call.getString("sha256", "");
+        final String certSha256 = call.getString("certSha256", "");
         if (urls.isEmpty()) {
             call.reject("没有可用的下载地址");
             return;
@@ -95,7 +99,7 @@ public class CkApkPlugin extends Plugin {
             speed = 0;
             canceled = false;
         }
-        worker = new Thread(() -> runDownload(urls, name, sha256));
+        worker = new Thread(() -> runDownload(urls, name, sha256, certSha256));
         worker.setDaemon(true);
         worker.start();
         JSObject ret = new JSObject();
@@ -104,7 +108,7 @@ public class CkApkPlugin extends Plugin {
         call.resolve(ret);
     }
 
-    private void runDownload(List<String> urls, String name, String sha256) {
+    private void runDownload(List<String> urls, String name, String sha256, String certSha256) {
         File dir = new File(getContext().getCacheDir(), "apk");
         if (!dir.exists() && !dir.mkdirs()) {
             fail("无法创建下载目录");
@@ -130,6 +134,9 @@ public class CkApkPlugin extends Plugin {
                         throw new Exception("安装包校验失败（sha256 不匹配）");
                     }
                 }
+                // 加速线路是第三方中转：清单和 sha256 都可能被替换，必须用内置的
+                // 签名指纹兜底 —— 只有我们自己的证书签出来的包才允许进入安装流程。
+                verifyApkSignature(part, certSha256);
                 if (out.exists() && !out.delete()) {
                     // 覆盖旧文件失败时保留 .part 让用户还能在文件管理器里找到
                 }
@@ -321,6 +328,40 @@ public class CkApkPlugin extends Plugin {
             call.resolve();
         } catch (Throwable e) {
             call.reject("打不开浏览器：" + msg(e));
+        }
+    }
+
+    /** 校验 APK 的包名 + 签名证书指纹（防加速线路/清单被中间人替换） */
+    private void verifyApkSignature(File apk, String expectedCertSha256) throws Exception {
+        if (expectedCertSha256 == null || expectedCertSha256.isEmpty()) return;
+        PackageManager pm = getContext().getPackageManager();
+        PackageInfo info;
+        if (Build.VERSION.SDK_INT >= 33) {
+            info = pm.getPackageArchiveInfo(apk.getAbsolutePath(), PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES));
+        } else {
+            //noinspection deprecation
+            info = pm.getPackageArchiveInfo(apk.getAbsolutePath(), PackageManager.GET_SIGNING_CERTIFICATES);
+        }
+        if (info == null) throw new Exception("安装包无法解析（可能已损坏）");
+        if (!getContext().getPackageName().equals(info.packageName)) {
+            throw new Exception("包名不一致（" + info.packageName + "），已拒绝安装");
+        }
+        Signature[] signatures = null;
+        if (Build.VERSION.SDK_INT >= 28) {
+            SigningInfo signingInfo = info.signingInfo;
+            if (signingInfo != null) signatures = signingInfo.getApkContentsSigners();
+        } else {
+            //noinspection deprecation
+            signatures = info.signatures;
+        }
+        if (signatures == null || signatures.length == 0) throw new Exception("读不到安装包签名，已拒绝安装");
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        byte[] hash = digest.digest(signatures[0].toByteArray());
+        StringBuilder sb = new StringBuilder();
+        for (byte b : hash) sb.append(String.format("%02x", b & 0xff));
+        String got = sb.toString();
+        if (!got.equalsIgnoreCase(expectedCertSha256.replace(":", "").trim())) {
+            throw new Exception("签名不一致（可能被加速线路替换），已拒绝安装");
         }
     }
 

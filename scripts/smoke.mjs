@@ -1257,6 +1257,10 @@ if (fs.existsSync(siteBundle)) {
     process.exit(1);
   }
   const urls8 = dlCall8.options?.urls || [];
+  if (!/^[0-9a-f]{64}$/i.test(String(dlCall8.options?.certSha256 || ''))) {
+    log.err('冒烟测试（客户端更新）失败：下载没有带上签名指纹（加速线路可被中间人替换，必须校验签名）');
+    process.exit(1);
+  }
   if (!urls8.length || !String(urls8[0]).includes('jsdelivr')) {
     log.err(`冒烟测试（客户端更新）失败：下载候选没有优先用 jsDelivr（${urls8.slice(0, 3).join(' | ')}）`);
     process.exit(1);

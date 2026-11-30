@@ -434,7 +434,10 @@ export function createApkUpdater(meta = {}) {
     writePending({ name, versionName: m.versionName, versionCode: m.versionCode, size: m.size || 0 });
     emit('progress', progressInfo());
     try {
-      const started = await CkApk.download({ urls, name, sha256: m.sha256 || '', size: m.size || 0 });
+      const started = await CkApk.download({
+        urls, name, sha256: m.sha256 || '', size: m.size || 0,
+        certSha256: cfg.certSha256 || '',
+      });
       if (!started || started.started === false) throw new Error('下载没有启动');
       const res = await pollDownload();
       if (!res.ok) {
