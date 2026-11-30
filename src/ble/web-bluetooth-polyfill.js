@@ -674,6 +674,20 @@ let activePicker = null;
 let _restoreToastShown = false;
 
 /**
+ * 会话恢复的「适配器可用性」钩子（见 ./session.js）。
+ * 只读、不弹框：自动续连是后台动作，绝不能顺手把系统权限框/「打开蓝牙」弹出来。
+ * initialize 过的前提下 isEnabled() 只是读适配器状态；没 initialize 会抛，
+ * 这里按「可用」处理，真正的判定交给后面那次 connect。
+ */
+BleSession.setAvailableHook(async () => {
+  try {
+    return readFlag(await BleClient.isEnabled());
+  } catch (e) {
+    return true;
+  }
+});
+
+/**
  * 跨页会话接回（见 ./session.js）
  * 上一个魔方页连过的设备还活着、且与本次 filters 对得上 → 直接把设备交回去，
  * 不弹选择器、不扫描。站点拿到设备后照常走自己的 init（重新订通知、重新握手），

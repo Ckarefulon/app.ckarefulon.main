@@ -1346,6 +1346,26 @@ const { normalizeNativeBody } = await import(new URL('../src/net/precache.js', i
       JSON.stringify(ble.calls.disconnect));
   }
 
+  /* ⑥c 蓝牙关着：自动续连必须安静放弃，且**不能清掉会话**
+   *    （用户可能只是临时关了蓝牙；清掉就等于让他重新选设备） */
+  {
+    const storage = makeStorage();
+    const ble = makeBle();
+    bootBrowser({ storage, ble, pathname: '/Cube/Cross/' });
+    const prev = await loadSession();
+    prev.BleSession.remember({ deviceId: 'AA:BB:CC:DD:EE:FF', name: '' });
+
+    bootBrowser({ storage, ble, pathname: '/Cube/Analyzer/' });
+    const mod = await loadSession();
+    mod.BleSession.setAvailableHook(async () => false);
+
+    let called = 0;
+    await mod.BleSession.attach(() => { called++; });
+    check('蓝牙关着：不自动接续', called === 0, String(called));
+    check('蓝牙关着：会话保留（只是这次没恢复）', mod.BleSession.isLive());
+    check('蓝牙关着：不碰原生连接', ble.calls.connect.length === 0, JSON.stringify(ble.calls.connect));
+  }
+
   /* ⑦ 区外 / 无会话 / 会话已死：一律不接续（页面保持"未连接"，不弹选择器） */
   {
     const storage = makeStorage();

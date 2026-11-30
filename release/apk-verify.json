@@ -1,7 +1,7 @@
 {
   "apk": "Ckarefulon-1.0.1-136-release.apk",
-  "bytes": 5218426,
-  "sha256": "fb6ea8bab69716e4df4155146332eb1e7fdc83283639acbc500d50a5913f51cb",
+  "bytes": 5218636,
+  "sha256": "1c270820de99746ea8cba0dad6aec6c58f3a34813a5eeff002a726758392893e",
   "signer": {
     "verified": true,
     "schemes": [
@@ -107,11 +107,11 @@
   ],
   "shell": {
     "files": 9,
-    "bytes": 375883
+    "bytes": 376511
   },
   "freshness": {
     "config": true,
     "staleFiles": []
   },
-  "verifiedAt": "2026-11-30T12:25:30.221Z"
+  "verifiedAt": "2026-11-30T12:30:24.282Z"
 }

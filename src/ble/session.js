@@ -49,6 +49,24 @@ const CUBE_ZONE = /^\/cube\/[^/]/i;
 
 /* ============================ 状态 ============================ */
 
+/**
+ * 「原生蓝牙可用性」钩子（由 polyfill 在安装时注入）。
+ *
+ * 为什么要它：会话恢复会直接动原生 API，而原生侧没 `initialize` 时
+ * `BleClient.connect` 会以 "Bluetooth LE not initialized." 拒绝 —— 我们就会把
+ * 一条其实还活着的连接误判成「丢了」并把会话清掉。
+ *
+ * 注意这里**不要**用 `ensureReady()`：那是给用户点连接用的，会弹系统权限框、
+ * 弹「蓝牙未开启」，而且它自己也要 initialize。自动续连是后台动作，只能
+ * **只读**地问一句「适配器能不能用」，不能打扰用户。
+ */
+let availableHook = null;
+
+/** @param {() => Promise<boolean>} fn */
+export function setAvailableHook(fn) {
+  availableHook = typeof fn === 'function' ? fn : null;
+}
+
 const state = {
   /** { id, name } | null —— 当前「还活着」的设备 */
   device: null,
@@ -238,6 +256,14 @@ export function ensureLive() {
         await release('expired');
         return null;
       }
+      if (availableHook) {
+        // 蓝牙关着 / 没有适配器：**保留**会话（用户可能只是临时关了蓝牙），
+        // 本次按「暂不可用」返回 —— 不弹框、不清会话。等回到前台 / 下次换页再说。
+        if (!(await availableHook())) {
+          console.warn('[ck-ble] 蓝牙暂不可用，本次不自动恢复会话');
+          return null;
+        }
+      }
       if (await probe(state.device.id)) return { ...state.device };
       try {
         await BleClient.connect(state.device.id, () => {}, { timeout: 8000 });
@@ -351,6 +377,7 @@ export const BleSession = {
   cancelGrace,
   probe,
   ensureLive,
+  setAvailableHook,
   onAppState,
 
   /** 有没有一条（未过期的）会话 */
