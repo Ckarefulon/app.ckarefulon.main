@@ -227,25 +227,34 @@
 .ck-badge.ck-busy .ck-dot { animation: ck-pulse 1.2s ease-in-out infinite; }
 
 /* ---------- 更新悬浮球（球边框 = 进度环） ---------- */
-.ck-ball {
+/* 注意选择器必须写成 .ck-root button.ck-ball：
+   `.ck-root button` 的 padding/border-radius/background 优先级比单独的 .ck-ball 高，
+   以前球被渲染成「带内边距的圆角方块」就是这个原因。这里统一用更高优先级覆盖。 */
+.ck-root button.ck-ball {
   position: absolute;
   right: 16px;
   bottom: calc(88px + env(safe-area-inset-bottom, 0px));
   width: 60px; height: 60px;
   padding: 0;
+  margin: 0;
   display: grid; place-items: center;
   border-radius: 50%;
   background: var(--ck-bg);
   border: 0;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, .38);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .30);
   -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
   pointer-events: auto;
   transform: translateY(12px) scale(.88);
   opacity: 0;
   transition: transform .26s cubic-bezier(.22, 1, .36, 1), opacity .2s ease;
   z-index: 3;
+  overflow: hidden;
 }
-.ck-ball.ck-in { transform: none; opacity: 1; }
+.ck-root button.ck-ball:hover { background: var(--ck-bg); filter: brightness(1.05); }
+.ck-root button.ck-ball:active { transform: scale(.94); }
+.ck-root button.ck-ball { touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
+.ck-root button.ck-ball.ck-dragging { transition: none; transform: scale(1.04); opacity: 1; cursor: grabbing; }
+.ck-root button.ck-ball.ck-in { transform: none; opacity: 1; }
 .ck-ball-ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
 .ck-ball-track { fill: none; stroke: rgba(127, 127, 150, .26); stroke-width: 3.5; }
 .ck-ball-fill {
@@ -255,14 +264,14 @@
 .ck-ball-indet .ck-ball-fill { stroke-dasharray: 40 124; animation: ck-ball-dash 1.15s linear infinite; }
 @keyframes ck-ball-dash { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -164; } }
 .ck-ball-text { position: relative; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ck-ink); }
-.ck-ball[data-state="done"] .ck-ball-fill { stroke: var(--ck-ok); }
-.ck-ball[data-state="done"] .ck-ball-text { color: var(--ck-ok); font-size: 18px; }
-.ck-ball[data-state="paused"] .ck-ball-fill { stroke: var(--ck-warn); }
-.ck-ball[data-state="paused"] .ck-ball-text { color: var(--ck-warn); font-size: 15px; }
-.ck-ball[data-state="error"] .ck-ball-fill { stroke: var(--ck-danger); }
-.ck-ball[data-state="error"] .ck-ball-text { color: var(--ck-danger); font-size: 17px; }
-.ck-ball[data-state="update"] .ck-ball-fill { stroke: var(--ck-accent); }
-.ck-ball[data-state="update"] .ck-ball-text { color: var(--ck-accent); font-size: 18px; }
+.ck-root button.ck-ball[data-state="done"] .ck-ball-fill { stroke: var(--ck-ok); }
+.ck-root button.ck-ball[data-state="done"] .ck-ball-text { color: var(--ck-ok); font-size: 18px; }
+.ck-root button.ck-ball[data-state="paused"] .ck-ball-fill { stroke: var(--ck-warn); }
+.ck-root button.ck-ball[data-state="paused"] .ck-ball-text { color: var(--ck-warn); font-size: 15px; }
+.ck-root button.ck-ball[data-state="error"] .ck-ball-fill { stroke: var(--ck-danger); }
+.ck-root button.ck-ball[data-state="error"] .ck-ball-text { color: var(--ck-danger); font-size: 17px; }
+.ck-root button.ck-ball[data-state="update"] .ck-ball-fill { stroke: var(--ck-accent); }
+.ck-root button.ck-ball[data-state="update"] .ck-ball-text { color: var(--ck-accent); font-size: 18px; }
 
 /* ---------- 更新管理面板 ---------- */
 .ck-upd { padding: 16px 18px 10px; }

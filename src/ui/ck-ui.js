@@ -329,9 +329,107 @@ function hideBadge() {
 
 /* ------------------------------------------------------------------ *
  * 更新悬浮球：球边框就是进度环
- * 状态：busy（转圈/百分比）· done（✓ 可刷新）· paused（Ⅱ）· error（!）
- * 点击进「更新管理」由调用方通过 onClick 决定。
+ * 状态：busy（转圈/百分比）· done（✓ 可刷新）· paused（Ⅱ）· error（!）· update（↑）
+ * 可拖动（位置记 localStorage，跨页面保留）；点击进「更新管理」由 onClick 决定。
  * ------------------------------------------------------------------ */
+const BALL_POS_KEY = 'ck.ball.pos';
+const BALL_MARGIN = 8;
+
+function ballPlace(node, left, top) {
+  const w = node.offsetWidth || 60;
+  const h = node.offsetHeight || 60;
+  const maxL = Math.max(BALL_MARGIN, (window.innerWidth || 360) - w - BALL_MARGIN);
+  const maxT = Math.max(BALL_MARGIN, (window.innerHeight || 640) - h - BALL_MARGIN);
+  const l = Math.max(BALL_MARGIN, Math.min(maxL, left));
+  const t = Math.max(BALL_MARGIN, Math.min(maxT, top));
+  node.style.left = `${Math.round(l)}px`;
+  node.style.top = `${Math.round(t)}px`;
+  node.style.right = 'auto';
+  node.style.bottom = 'auto';
+  return { l, t };
+}
+
+function ballRestore(node) {
+  try {
+    const p = JSON.parse(localStorage.getItem(BALL_POS_KEY) || 'null');
+    if (!p || typeof p.rx !== 'number' || typeof p.ry !== 'number') return;
+    ballPlace(node, p.rx * window.innerWidth, p.ry * window.innerHeight);
+  } catch (e) { /* noop */ }
+}
+
+function ballSave(node) {
+  try {
+    const rect = node.getBoundingClientRect();
+    localStorage.setItem(BALL_POS_KEY, JSON.stringify({
+      rx: window.innerWidth ? Math.max(0, rect.left) / window.innerWidth : 0,
+      ry: window.innerHeight ? Math.max(0, rect.top) / window.innerHeight : 0,
+    }));
+  } catch (e) { /* noop */ }
+}
+
+/**
+ * 拖动：移动超过 6px 才算拖（否则当点击）。松手后吞掉紧随其后的 click，
+ * 避免「拖到角落却弹出更新管理」。
+ * 优先 Pointer Events；老 WebView 没有的话退回 mouse + touch。
+ */
+function bindBallDrag(node) {
+  if (node.__ckDragBound) return;
+  node.__ckDragBound = 1;
+  let drag = null;
+  const pt = (ev) => (ev.touches && ev.touches[0]) ? ev.touches[0] : ev;
+  const down = (ev) => {
+    if (ev.type === 'mousedown' && ev.button !== 0) return;
+    const p = pt(ev);
+    if (!p || p.clientX == null) return;
+    const rect = node.getBoundingClientRect();
+    drag = { x: p.clientX, y: p.clientY, ox: p.clientX - rect.left, oy: p.clientY - rect.top, moved: false };
+    node.classList.add('ck-dragging');
+    if (ev.cancelable) { try { ev.preventDefault(); } catch (e) { /* noop */ } }
+  };
+  const move = (ev) => {
+    if (!drag) return;
+    if (ev.type === 'touchmove' && ev.cancelable) { try { ev.preventDefault(); } catch (e) { /* noop */ } }
+    const p = pt(ev);
+    if (!p || p.clientX == null) return;
+    const dx = p.clientX - drag.x;
+    const dy = p.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+    drag.moved = true;
+    ballPlace(node, p.clientX - drag.ox, p.clientY - drag.oy);
+  };
+  const up = () => {
+    if (!drag) return;
+    const moved = drag.moved;
+    drag = null;
+    node.classList.remove('ck-dragging');
+    if (moved) {
+      ballSave(node);
+      node.__ckSuppressClick = true;
+      setTimeout(() => { node.__ckSuppressClick = false; }, 50);
+    }
+  };
+  if (typeof window !== 'undefined' && window.PointerEvent) {
+    node.addEventListener('pointerdown', down);
+    window.addEventListener('pointermove', move, { passive: false });
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  } else {
+    node.addEventListener('mousedown', down);
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+    node.addEventListener('touchstart', down, { passive: false });
+    window.addEventListener('touchmove', move, { passive: false });
+    window.addEventListener('touchend', up);
+    window.addEventListener('touchcancel', up);
+  }
+  // 旋转/窗口变化后别把球留在屏幕外
+  window.addEventListener('resize', () => {
+    const rect = node.getBoundingClientRect();
+    if (!rect.width) return;
+    ballPlace(node, rect.left, rect.top);
+  });
+}
+
 function ballEnsure() {
   mount();
   // document.write 进站后旧节点已经不在 DOM 里了，必须重建
@@ -353,11 +451,20 @@ function ballEnsure() {
     '<span class="ck-ball-text"></span>';
   node._fill = node.querySelector('.ck-ball-fill');
   node._text = node.querySelector('.ck-ball-text');
-  node.addEventListener('click', () => { if (ballModel.onClick) ballModel.onClick(); });
+  node.addEventListener('click', (ev) => {
+    if (node.__ckSuppressClick) {
+      try { ev.preventDefault(); ev.stopPropagation(); } catch (e) { /* noop */ }
+      return;
+    }
+    if (ballModel.onClick) ballModel.onClick();
+  });
   ballEl = node;
   root.appendChild(node);
+  ballRestore(node);
+  bindBallDrag(node);
   paintBall();
-  requestAnimationFrame(() => node.classList.add('ck-in'));
+  // 不在这里 ck-in：否则只要调用过 ball()（每次进站都会）就会一直显示。
+  // 显示时机统一由 show() 控制 —— 检查阶段/无更新时不该看到球。
   return node;
 }
 
@@ -387,7 +494,11 @@ function ball({ onClick } = {}) {
   const node = ballEnsure();
   return {
     el: node,
-    show() { ballEnsure().classList.add('ck-in'); return this; },
+    show() {
+      const node = ballEnsure();
+      if (!node.classList.contains('ck-in')) requestAnimationFrame(() => node.classList.add('ck-in'));
+      return this;
+    },
     hide() { if (ballEl) ballEl.classList.remove('ck-in'); return this; },
     visible() { return !!ballEl && ballEl.classList.contains('ck-in'); },
     state: () => ballModel.state,

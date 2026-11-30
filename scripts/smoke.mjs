@@ -425,6 +425,60 @@ if (fs.existsSync(siteBundle)) {
     wipe();
   }
 
+  // 悬浮球：默认不显示（检查阶段不该露头）；可拖动；拖完不能误触点击
+  {
+    let clicked4 = 0;
+    const b4 = ui.ball({ onClick: () => { clicked4 += 1; } });
+    if (w4.document.querySelector('.ck-ball.ck-in')) {
+      log.err('冒烟测试（悬浮球）失败：还没更新就默认显示了悬浮球');
+      process.exit(1);
+    }
+    b4.show();
+    b4.setProgress(0.5);
+    await new Promise((r) => setTimeout(r, 40));
+    const node4 = w4.document.querySelector('.ck-ball');
+    if (!node4 || !node4.classList.contains('ck-in')) {
+      log.err('冒烟测试（悬浮球）失败：show() 之后没有显示');
+      process.exit(1);
+    }
+    if (!/50%/.test(node4.querySelector('.ck-ball-text')?.textContent || '')) {
+      log.err(`冒烟测试（悬浮球）失败：进度没写进球里（${node4.querySelector('.ck-ball-text')?.textContent}）`);
+      process.exit(1);
+    }
+    // 拖动（Pointer Events）
+    const rect4 = node4.getBoundingClientRect();
+    const sx4 = rect4.left + 20;
+    const sy4 = rect4.top + 20;
+    const fire4 = (type, el, x, y) => el.dispatchEvent(new w4.PointerEvent(type, {
+      bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, pointerId: 1,
+    }));
+    fire4('pointerdown', node4, sx4, sy4);
+    fire4('pointermove', w4, sx4 + 80, sy4 + 40);
+    fire4('pointerup', w4, sx4 + 80, sy4 + 40);
+    if (!w4.localStorage.getItem('ck.ball.pos')) {
+      log.err('冒烟测试（悬浮球）失败：拖动后没有记住位置');
+      process.exit(1);
+    }
+    if (!node4.style.left || node4.style.right !== 'auto') {
+      log.err('冒烟测试（悬浮球）失败：拖动没有改变球的位置');
+      process.exit(1);
+    }
+    // 拖动结束后的 click 必须被吞掉
+    node4.dispatchEvent(new w4.PointerEvent('click', { bubbles: true, cancelable: true }));
+    if (clicked4 !== 0) {
+      log.err('冒烟测试（悬浮球）失败：拖动后被误当成点击（弹出了更新管理）');
+      process.exit(1);
+    }
+    await new Promise((r) => setTimeout(r, 80));
+    node4.dispatchEvent(new w4.PointerEvent('click', { bubbles: true, cancelable: true }));
+    if (clicked4 !== 1) {
+      log.err(`冒烟测试（悬浮球）失败：普通点击没有触发回调（${clicked4}）`);
+      process.exit(1);
+    }
+    b4.hide();
+    wipe();
+  }
+
   const fatal4 = errs4.join(' ').match(/ReferenceError|TypeError|SyntaxError|is not defined|Cannot read properties/);
   if (fatal4) {
     log.err(`冒烟测试（UI 收口）失败：${fatal4[0]} | ${errs4.slice(0, 2).join(' | ')}`);
@@ -502,11 +556,19 @@ if (fs.existsSync(siteBundle)) {
     log.err('冒烟测试（更新流程）失败：运行时没有暴露 CkApp.update.check');
     process.exit(1);
   }
+  if (w5.document.querySelector('.ck-ball.ck-in')) {
+    log.err('冒烟测试（更新流程）失败：还没开始更新就显示了悬浮球（检查阶段不该露头）');
+    process.exit(1);
+  }
   // 第一次检查：写入指纹，判定"已是最新"
   const first5 = await api5.update.check({ silent: true, force: true });
   const fp1 = w5.localStorage.getItem('ck.remote.etag.index');
   if (first5.status !== 'up-to-date' || !fp1) {
     log.err(`冒烟测试（更新流程）失败：首次检查应写入指纹并判定最新（实际 ${JSON.stringify(first5)}，指纹=${fp1}）`);
+    process.exit(1);
+  }
+  if (w5.document.querySelector('.ck-ball.ck-in')) {
+    log.err('冒烟测试（更新流程）失败：已是最新仍显示悬浮球（应该只在有更新/下载时出现）');
     process.exit(1);
   }
 
