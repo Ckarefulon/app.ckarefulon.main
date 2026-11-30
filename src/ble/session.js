@@ -33,6 +33,14 @@ const STORAGE_KEY = 'ck-ble-session-v1';
 export const GRACE_MS = 60 * 1000;
 
 /**
+ * 会话最大存活时间。
+ * 防的是「存储里躺着一台早就不在的设备」：那种记录会让新页面先显示一阵
+ * 「正在连接」再去弹选择器。超过这个时长的一律按无会话处理（宽限本身只有
+ * 1 分钟，这个值只是兜底上限）。
+ */
+export const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
  * 站点「魔方区」：/Cube/ 下的**具体页面**。
  * 目录页 /Cube/（只有一张卡片列表）按用户口径算区外 —— 退到那里就是要走了。
  * 允许大小写（Netlify 会把路径强制小写），所以用 i 标志。
@@ -67,6 +75,8 @@ function readStored() {
   try { raw = JSON.parse(store.getItem(STORAGE_KEY) || 'null'); } catch (e) { raw = null; }
   const d = raw && raw.device;
   if (!d || !d.id) return null;
+  const savedAt = Number(raw.savedAt) || 0;
+  if (savedAt && Date.now() - savedAt > SESSION_TTL_MS) return null;   // 陈年老记录：当没有会话
   return {
     device: { id: String(d.id), name: String(d.name || '') },
     deadline: Number(raw.deadline) || 0,
@@ -329,6 +339,7 @@ export function init() {
 
 export const BleSession = {
   GRACE_MS,
+  SESSION_TTL_MS,
   STORAGE_KEY,
   inCubeZone,
   init,

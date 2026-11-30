@@ -1245,6 +1245,21 @@ const { normalizeNativeBody } = await import(new URL('../src/net/precache.js', i
     check('会话：主动断开后新页面不再接续', !third.BleSession.isLive(), JSON.stringify(storage.map.get('ck-ble-session-v1')));
   }
 
+  /* ②b 陈年老记录：存储里躺着一台早就不在的设备，只有「正在对接」需要它，
+   *    留太久会让新页面先显示一阵「正在连接」再去弹选择器 —— 超过 TTL 直接当没有 */
+  {
+    const storage = makeStorage({
+      'ck-ble-session-v1': JSON.stringify({
+        device: { id: 'OLD:DEV:ICE', name: '' },
+        deadline: 0,
+        savedAt: Date.now() - (25 * 60 * 60 * 1000),
+      }),
+    });
+    bootBrowser({ storage, ble: makeBle(), pathname: '/Cube/Analyzer/' });
+    const mod = await loadSession();
+    check('会话：超过 24 小时的老记录当没有会话', !mod.BleSession.isLive() && !mod.BleSession.device());
+  }
+
   /* ③ 离开魔方区 → 1 分钟宽限（持久化），回到魔方区 → 撤销 */
   {
     const storage = makeStorage({
