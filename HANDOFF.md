@@ -4,10 +4,11 @@
 > 它的工作环境是 **GitHub Codespace**（`.devcontainer/`，见 §3「环境注意」）。
 > 旧仓库：https://gitlink.org.cn/Careful_S/transit（2026-10 由 `tmp` 改名；里面是 `ckarefulon-app/` 子目录形式，
 > **已落后**：没有 `.devcontainer/`、README 仍是「放进站点仓库」的旧口径，**不要再往那边同步**）
-> 状态基线：APK `release/Ckarefulon-1.0.1-138-release.apk`（versionCode 138，签名 CN=Ckarefulon，证书 `4b164aa5…`，v1+v2+v3，
-> sha256 `01d3fef2…`；**CI `Build Android APK` 出的包**，Release 标签 `apk-1.0.1-138`）
-> 136 / 137 / 138 是**同一份运行时**（137 是 CI 对 136 那次 push 自动 +1，138 是对 137 那次 push 自动 +1），
-> 内容只差构建戳；装哪个都一样。**注意 CI 的号永远比仓库里 `app.config.json` 的 `versionCode` 大 1**
+> 状态基线：APK `release/Ckarefulon-1.0.1-139-release.apk`（versionCode 139，签名 CN=Ckarefulon，证书 `4b164aa5…`，v1+v2+v3，
+> sha256 `fe30f984…`；**CI `Build Android APK` 出的包**，Release 标签 `apk-1.0.1-139`）
+> **139 = 蓝牙跨页续连的全部修复版**（退出重进能接回 / 换页全程无「未连接」/ 无恢复提示）。
+> 136–138 是中间版，136/137/138 运行时相同但**都带着「退出重进接不回来」的 bug**，别用。
+> **注意 CI 的号永远比仓库里 `app.config.json` 的 `versionCode` 大 1**
 > （工作流对 push 触发会自动 +1），所以别拿「仓库里的 config 号」去对齐 Release 号 ——
 > 要对齐看 `release/Ckarefulon-1.0.1-<code>-release.apk` 这个文件名。
 > 136 = 135 + **魔方蓝牙跨页续连**（站内换页不再断连、新页面自动接回；退到 `/Cube/` 目录页 /
@@ -152,12 +153,26 @@ onlineFallbacks（在线模式按钮）、签名信息。`scripts/write-config.m
   ⚠️ **多份运行时**：壳启动页（role=shell）和站点页（role=bundle）可能同处一个 window
   （`document.write` 落地不换 window），各有各的定时器 —— 宽限到点必须重读 localStorage
   再决定断不断，否则会把站点页刚撤销的宽限又断一次（utest 有回归用例）。
+- **「原生没初始化」不等于「设备丢了」**（139 修，真机回执）：App 重启后进程是新的，
+  原生 BLE 插件还没 `initialize`，`BleClient.connect` 会以
+  `Bluetooth LE not initialized.` 拒绝。旧代码把这个失败当成设备没了 → `release('lost')`
+  清掉会话 → **退出重进永远接不回来**，用户点连接只能看到设备选择器。
+  现在这类错误只「暂不可用」保留会话，并在续连前静默 `initialize`（不弹权限框、不问定位）。
+  判据：**清会话之前必须能证明「这台设备真的不在了」**。
+- **`ensureReady()` 里不能有阻塞式确认框**（139 修）：定位服务那个 `CkUI.confirm` 放在
+  ensureReady 里，等于每次连接先弹一次，没人点就卡在「等待选择设备」。改成只 toast、
+  且只在真要扫描（打开选择器）时提示。**这条历史上害过一次真机回执**。
+- **别用「未连接」这种词去提示「恢复成功」**：换成「已恢复上次的连接」只是自证断过。
+  用户要的是无感 —— 状态位全程只有一个值（已连接）。见 `src/ble/preset.js`。
 - **`verify-apk` 的「网页代码与当前构建一致」必须忽略构建戳**（2026-11 踩）：
   `ck-app.js`/`ck-site.js` 里嵌了 `stamp`/`builtAt`/`nativeBuild`/`version` 四个字段，
   同一个源码在 CI 和本地各构建一次，字节必然不同。以前逐字节硬比，导致
   「CI 出的包拿回本地校验」永远报两条假 stale，只能在一个环境里造包又验包。
   现在先逐字节比，不同再**抹掉这四个字段**比一次；真正的源码差异照样会报红
   （已用「往 www 里追加一行」验证过仍然 fail）。
+- **核对「某段中文文案 / 标识有没有进包」时别用字面量 grep**（139 踩）：
+  esbuild 会把非 ASCII 输出成 `\uXXXX` 转义（`已连接` → `\u5DF2\u8FDE\u63A5`），
+  直接 `grep 已连接` 得到 0，会误判成「没打进去」。要么按转义形式搜，要么用 Node 解码后再比。
 - **App 切后台时 JS 定时器不会被暂停**：Capacitor `shouldKeepRunning()` 默认 `true`，
   `MockCordovaWebViewImpl.handlePause(keepRunning=true)` 不会 `setPaused`。所以「后台满
   1 分钟断开」用 JS 定时器就够，**不要**为它加原生计时器（真加了反而多一条要维护的 native 路径）。
@@ -466,10 +481,12 @@ onlineFallbacks（在线模式按钮）、签名信息。`scripts/write-config.m
 
 ## 6. 待验证
 
-- **136 / 137 / 138 尚未收到用户真机回执**（2026-11-30 发布，135 + 魔方蓝牙跨页续连；三版运行时相同，
-  装最新的 138 即可）。重点验：
-  ① **换页不断连**：连上魔方后在 Analyzer / Cross / Formula / Music / Trainer 之间来回跳，
-     每个页面都应**自动变成已连接**（不出设备选择器），转动照常上报、计时台/公式页都能用；
+- **139 尚未收到用户真机回执**（2026-11-30 发布，蓝牙跨页续连的修复版）。重点验：
+  ① **换页无痕**：连上魔方后在 Analyzer / Cross / Formula / Music / Trainer 之间来回跳，
+     新页面应当**从头到尾只显示「已连接」**——不该闪「未连接」、不该有「已恢复上次的连接」
+     之类的提示、不该出设备选择器（这一条是 139 的主要修复，前几版会闪会提示）；
+  ①b **退出重进能接回**：App 完全退出再进（或从后台杀掉重开），进魔方页应自动接回上次那台；
+     以前这里必挂（原生未初始化被误判成「设备丢了」），修完必须验这一条；
   ② **1 分钟宽限**：退到 `/Cube/` 目录页 → 1 分钟后真断开（另开一台手机或看魔方灯确认）；
      1 分钟内回到工具页 → 连接还在、自动接回；
   ③ **切后台**：后台满 1 分钟断开；不满 1 分钟回来仍是已连接；
