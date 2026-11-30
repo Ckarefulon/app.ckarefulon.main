@@ -174,6 +174,7 @@ adb install -r release/Ckarefulon-latest-release.apk
 | 真网功能测试 | `npm run ptest` | 真下载全部首屏核心 + vendor（多传输链），并验证"下载→入缓存回执"链路 | **阻断出包**（离线环境自动跳过） |
 | 冒烟测试 | `npm run smoke` | 在 jsdom 里真实执行壳运行时（壳角色 + 站点角色），任何 ReferenceError/TypeError/启动失败即失败 | **阻断出包** |
 | 端到端 | `node scripts/e2e.mjs` | 真浏览器（headless Chrome）三阶段：有网首启进首页 / 断网 reload 进首页 / 点目录卡片进真实站点页 | **阻断出包**（未装浏览器时跳过并警告） |
+| 站点续连 | `npm run check:resume` | 真浏览器打开 6 个魔方页，确认每页都注册了跨页接续、触发后页面自己变成「已连接」（需要本地站点源码，缺就跳过） | 仅报告 |
 | APK 校验 | `npm run verify` | apksigner + aapt2：签名/包名/版本/权限/壳内容/内容新鲜度共 15 项 | 仅报告 |
 
 `npm run apk` 会依次执行 utest → ptest → smoke → e2e → gradle → 复制产物；任一闸门失败即停止。

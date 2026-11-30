@@ -106,6 +106,10 @@
    - 注意 jsdom 无 `window.Response`、无 `AbortSignal.timeout`、不实现运行期 `document.write`：桩里已处理
 5. `scripts/e2e.mjs`：**真浏览器**（chromium + puppeteer-core）三阶段：有网进首页 / 断网 reload 进首页 /
    点首页目录卡片进真实站点页（不许落到启动页/死页）
+5b. `scripts/pages-resume.mjs`（`npm run check:resume`，**不在闸门里**）：站点侧跨页续连的真浏览器检查 ——
+   注入「壳里已有活会话」的桩，打开 6 个魔方页（Analyzer / Cross / Formula / Classic / Music / Trainer），
+   断言每页都注册了接续、且触发后页面**自己的**状态变成「已连接」。需要本地站点源码
+   （`CK_SITE_DIR` / `site.localPath` / `.cache/site`，只读使用，不 pull 不 reset），缺了或没有 Chrome 就跳过
    - 静态服务模拟 Capacitor 本地服务器（http://127.0.0.1:8099，http 源）
    - 断网用 CDP `Network.emulateNetworkConditions`；reload 由页面内触发 + 轮询（puppeteer 导航 Promise 在离线模拟下会自阻塞）
    - 没有 chromium 时**跳过**（仅警告）；`CHROME_BIN` 可指定路径，未设时脚本会自动找
