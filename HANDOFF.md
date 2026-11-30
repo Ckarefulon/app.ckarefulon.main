@@ -4,10 +4,12 @@
 > 它的工作环境是 **GitHub Codespace**（`.devcontainer/`，见 §3「环境注意」）。
 > 旧仓库：https://gitlink.org.cn/Careful_S/transit（2026-10 由 `tmp` 改名；里面是 `ckarefulon-app/` 子目录形式，
 > **已落后**：没有 `.devcontainer/`、README 仍是「放进站点仓库」的旧口径，**不要再往那边同步**）
-> 状态基线：APK `release/Ckarefulon-1.0.1-137-release.apk`（versionCode 137，签名 CN=Ckarefulon，证书 `4b164aa5…`，v1+v2+v3，
-> sha256 `e3b0840a…`；**CI `Build Android APK` 出的包**，Release 标签 `apk-1.0.1-137`）
-> 137 = 136 + CI 自增版本（137 与 136 的运行时内容相同，137 只是 CI 对 136 那次 push 自动 +1 出的包；
-> 本地手工出的 136 与它**只差构建戳**，装哪个都一样）。
+> 状态基线：APK `release/Ckarefulon-1.0.1-138-release.apk`（versionCode 138，签名 CN=Ckarefulon，证书 `4b164aa5…`，v1+v2+v3，
+> sha256 `01d3fef2…`；**CI `Build Android APK` 出的包**，Release 标签 `apk-1.0.1-138`）
+> 136 / 137 / 138 是**同一份运行时**（137 是 CI 对 136 那次 push 自动 +1，138 是对 137 那次 push 自动 +1），
+> 内容只差构建戳；装哪个都一样。**注意 CI 的号永远比仓库里 `app.config.json` 的 `versionCode` 大 1**
+> （工作流对 push 触发会自动 +1），所以别拿「仓库里的 config 号」去对齐 Release 号 ——
+> 要对齐看 `release/Ckarefulon-1.0.1-<code>-release.apk` 这个文件名。
 > 136 = 135 + **魔方蓝牙跨页续连**（站内换页不再断连、新页面自动接回；退到 `/Cube/` 目录页 /
 > 站点其他区域 / App 切后台满 1 分钟才断，1 分钟内回来还续得上）。见 §2 与 docs/蓝牙BLE.md §7。
 > **这一版必须出 APK**：站点页面的运行时是 APK 里的 `www/ckapp/ck-site.js`，OTA 内容更新换不掉它；
@@ -464,7 +466,8 @@ onlineFallbacks（在线模式按钮）、签名信息。`scripts/write-config.m
 
 ## 6. 待验证
 
-- **137 / 136 尚未收到用户真机回执**（2026-11-30 发布，135 + 魔方蓝牙跨页续连；两版运行时相同）。重点验：
+- **136 / 137 / 138 尚未收到用户真机回执**（2026-11-30 发布，135 + 魔方蓝牙跨页续连；三版运行时相同，
+  装最新的 138 即可）。重点验：
   ① **换页不断连**：连上魔方后在 Analyzer / Cross / Formula / Music / Trainer 之间来回跳，
      每个页面都应**自动变成已连接**（不出设备选择器），转动照常上报、计时台/公式页都能用；
   ② **1 分钟宽限**：退到 `/Cube/` 目录页 → 1 分钟后真断开（另开一台手机或看魔方灯确认）；
