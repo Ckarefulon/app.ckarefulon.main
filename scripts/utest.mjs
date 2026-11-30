@@ -1366,6 +1366,52 @@ const { normalizeNativeBody } = await import(new URL('../src/net/precache.js', i
     check('蓝牙关着：不碰原生连接', ble.calls.connect.length === 0, JSON.stringify(ble.calls.connect));
   }
 
+  /* ⑥d App 重启后进程是新的：原生插件还没 initialize，connect 以
+   *    "Bluetooth LE not initialized." 拒绝 —— 这**不代表设备没了**，
+   *    以前一律 release('lost') 把会话清掉，导致「退出重进永远接不回来」。 */
+  {
+    const storage = makeStorage();
+    const ble = {
+      calls: { connect: [], disconnect: [], probe: 0, init: 0 },
+      connect: async (id) => { ble.calls.connect.push(id); throw new Error('Bluetooth LE not initialized.'); },
+      disconnect: async (id) => { ble.calls.disconnect.push(id); },
+      getConnectedDevices: async () => { ble.calls.probe++; return []; },
+    };
+    bootBrowser({ storage, ble, pathname: '/Cube/Cross/' });
+    const prev = await loadSession();
+    prev.BleSession.remember({ deviceId: 'AA:BB:CC:DD:EE:FF', name: 'Giiker' });
+
+    // 模拟 App 重启：新文档、同一份存储
+    bootBrowser({ storage, ble, pathname: '/Cube/Analyzer/' });
+    const mod = await loadSession();
+    let initCalls = 0;
+    mod.BleSession.setBootHook(async () => { initCalls++; });
+
+    let called = 0;
+    await mod.BleSession.attach(() => { called++; });
+    check('重启：续连前会先静默初始化原生 BLE', initCalls === 1, String(initCalls));
+    check('重启：这一轮没连上，但会话必须保留', mod.BleSession.isLive());
+    check('重启：不把「没初始化」当成「设备丢了」', ble.calls.disconnect.length === 0, JSON.stringify(ble.calls.disconnect));
+    check('重启：没连上就不触发页面连接（不弹选择器）', called === 0, String(called));
+  }
+
+  /* ⑥e 静默初始化失败（权限没给 / 适配器起不来）同样保留会话，且不打扰用户 */
+  {
+    const storage = makeStorage();
+    const ble = makeBle();
+    bootBrowser({ storage, ble, pathname: '/Cube/Cross/' });
+    const prev = await loadSession();
+    prev.BleSession.remember({ deviceId: 'AA:BB:CC:DD:EE:FF', name: '' });
+
+    bootBrowser({ storage, ble, pathname: '/Cube/Analyzer/' });
+    const mod = await loadSession();
+    mod.BleSession.setBootHook(async () => { throw new Error('no permission'); });
+    let called = 0;
+    await mod.BleSession.attach(() => { called++; });
+    check('初始化失败：不接续', called === 0, String(called));
+    check('初始化失败：会话保留（下次再试）', mod.BleSession.isLive());
+  }
+
   /* ⑦ 区外 / 无会话 / 会话已死：一律不接续（页面保持"未连接"，不弹选择器） */
   {
     const storage = makeStorage();

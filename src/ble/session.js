@@ -61,10 +61,16 @@ const CUBE_ZONE = /^\/cube\/[^/]/i;
  * **只读**地问一句「适配器能不能用」，不能打扰用户。
  */
 let availableHook = null;
+let bootHook = null;
 
 /** @param {() => Promise<boolean>} fn */
 export function setAvailableHook(fn) {
   availableHook = typeof fn === 'function' ? fn : null;
+}
+
+/** 静默初始化原生 BLE（不弹框）。App 重启后必跑一次才谈得上续连。 */
+export function setBootHook(fn) {
+  bootHook = typeof fn === 'function' ? fn : null;
 }
 
 const state = {
@@ -256,6 +262,17 @@ export function ensureLive() {
         await release('expired');
         return null;
       }
+      /**
+       * 续连前先让原生侧就绪（静默 initialize，不弹权限框 —— 权限在前一次连接时
+       * 已经给过了；这里只是 App 重启后进程里的插件状态还没建起来）。
+       * 之后 availableHook 再只读地问一句「适配器能不能用」。
+       */
+      if (bootHook) {
+        try { await bootHook(); } catch (err) {
+          console.warn('[ck-ble] 原生 BLE 初始化失败，保留会话稍后再试', err && (err.message || err));
+          return null;
+        }
+      }
       if (availableHook) {
         // 蓝牙关着 / 没有适配器：**保留**会话（用户可能只是临时关了蓝牙），
         // 本次按「暂不可用」返回 —— 不弹框、不清会话。等回到前台 / 下次换页再说。
@@ -269,7 +286,19 @@ export function ensureLive() {
         await BleClient.connect(state.device.id, () => {}, { timeout: 8000 });
         return { ...state.device };
       } catch (err) {
-        console.warn('[ck-ble] 会话恢复失败（魔方关机 / 断开太久）', err && (err.message || err));
+        const msg = String((err && (err.message || err)) || '');
+        /**
+         * ⚠️ 「还没初始化」不等于「设备没了」（真机回执的根因就在这）。
+         * App 重启后进程是新的：原生插件还没 initialize，`BleClient.connect` 会以
+         * `Bluetooth LE not initialized.` 拒绝。以前一律 `release('lost')` 把会话
+         * 清掉 —— 于是「退出重进」永远接不回来，用户点连接时只能看到设备选择器。
+         * 这类错误必须**保留会话**：它只说明现在还不能用，不代表那台设备不存在。
+         */
+        if (/not initialized|not initialized|no adapter|adapter/i.test(msg)) {
+          console.warn('[ck-ble] 原生 BLE 尚未就绪，保留会话稍后再续', msg);
+          return null;
+        }
+        console.warn('[ck-ble] 会话恢复失败（魔方关机 / 断开太久）', msg);
         await release('lost');
         return null;
       }
@@ -321,12 +350,18 @@ export async function attach(fn) {
 
   attachState = 'running';
   const live = await ensureLive();
-  if (!live) { attachState = 'idle'; return; }
+  if (!live) {
+    attachState = 'idle';
+    try { window.dispatchEvent(new CustomEvent('ckapp:ble-attach-failed')); } catch (e) { /* noop */ }
+    return;
+  }
   try {
     await attachFn();
   } catch (err) {
     console.warn('[ck-ble] 页面接续失败', err && (err.message || err));
     attachState = 'idle';
+    // 预热过的「已连接」是假的，必须撤回去（宁可闪「未连接」也不能骗用户）
+    try { window.dispatchEvent(new CustomEvent('ckapp:ble-attach-failed')); } catch (e) { /* noop */ }
     return;
   }
   attachState = 'done';
@@ -378,6 +413,7 @@ export const BleSession = {
   probe,
   ensureLive,
   setAvailableHook,
+  setBootHook,
   onAppState,
 
   /** 有没有一条（未过期的）会话 */

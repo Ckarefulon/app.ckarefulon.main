@@ -12,6 +12,7 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { installWebBluetoothPolyfill, CkBle } from './ble/web-bluetooth-polyfill.js';
 import { BleSession } from './ble/session.js';
+import { installSessionPreset } from './ble/preset.js';
 import { createUpdater, humanSize } from './update/updater.js';
 import { createApkUpdater } from './update/apk.js';
 import { bootstrapShell } from './update/bootstrap.js';
@@ -34,6 +35,19 @@ const isAndroid = Capacitor.getPlatform() === 'android';
  * 站点那些 defer 的脚本一定在这之后。所以这里直接调用，不要挪进 main()。
  */
 installFetchFallback();
+
+/* --------------------------- 换页无痕预热（越早越好） --------------------------- */
+
+/**
+ * 本页在魔方区且会话还活着时，把 HTML 里写死的「未连接 / 连接魔方」预热成
+ * 「已连接」（见 ble/preset.js）。
+ *
+ * 必须在这个位置（模块顶层、`<head>` 里同步执行）：`main()` 要等
+ * `DOMContentLoaded`，而那时 body 早已解析完、状态位也已经画出来了 ——
+ * 再改就已经让用户看到「断过一次」。顶层调用能抢在 body 解析之前把
+ * MutationObserver 装好，节点一进文档就被改成「已连接」。
+ */
+installSessionPreset();
 
 /* ------------------------------ 标记 ------------------------------ */
 
@@ -264,6 +278,7 @@ async function main() {
     platform: Capacitor.getPlatform(),
     ui: CkUI,
     bluetooth: CkBle,
+    /** 换页无痕预热（调试/回退用） */
     /**
      * 跨域网络：网页通道失败会自动切系统通道（见 net/fetch-fallback.js）。
      * diag() 看最近 20 条失败记录（两条通道各自的结果都在里面），

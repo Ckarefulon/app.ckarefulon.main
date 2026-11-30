@@ -195,17 +195,29 @@ async function ensureReady() {
       }
     }
 
-    // Android 11 及以下：BLE 扫描要求系统定位服务开启
-    const loc = await BleClient.isLocationEnabled().catch(() => ({ value: true }));
-    if (!readFlag(loc)) {
-      const go = await CkUI.confirm({
-        title: '需要开启位置服务',
-        message: 'Android 11 及以下系统扫描 BLE 设备必须开启「位置信息」开关（系统限制，App 不会收集你的位置）。',
-        okLabel: '去开启',
-        cancelLabel: '以后再说',
-      });
-      if (go) await BleClient.openLocationSettings().catch(() => {});
-    }
+    /**
+     * Android 11 及以下：BLE **扫描**要求系统定位服务开启。
+     *
+     * ⚠️ 这里绝不能再 `await CkUI.confirm(...)`（历史事故：换页续连卡在「等待选择设备」）。
+     * 续连/重连**根本不扫描**，跟定位服务一点关系都没有；而把这个确认框放在
+     * ensureReady 里，等于每次连接都先弹一次，用户没点或点晚了，后面的 connect
+     * 就一直挂着 —— 表现就是按钮停在「等待选择设备」再也不动。
+     * 现在只**提示**一次（不阻塞），真正需要扫描的路径（requestDevice 打开选择器）
+     * 自己会再检查。
+     */
+    RUNTIME.locationWarned = false;
+    const wantLocationHint = async () => {
+      if (RUNTIME.locationWarned) return;
+      RUNTIME.locationWarned = true;
+      const loc = await BleClient.isLocationEnabled().catch(() => ({ value: true }));
+      if (readFlag(loc)) return;
+      try {
+        CkUI.toast('Android 11 及以下扫描蓝牙需要「位置信息」开关（系统限制，App 不收集位置）', {
+          type: 'warn', timeout: 5200,
+        });
+      } catch (e) { /* noop */ }
+    };
+    RUNTIME.wantLocationHint = wantLocationHint;
 
     RUNTIME.initialized = true;
   })();
@@ -671,7 +683,6 @@ class CkBluetoothDevice extends Emitter {
 /* ============================ navigator.bluetooth ============================ */
 
 let activePicker = null;
-let _restoreToastShown = false;
 
 /**
  * 会话恢复的「适配器可用性」钩子（见 ./session.js）。
@@ -684,6 +695,24 @@ BleSession.setAvailableHook(async () => {
     return readFlag(await BleClient.isEnabled());
   } catch (e) {
     return true;
+  }
+});
+
+/**
+ * 续连前静默初始化（见 session.js 的 bootHook）。
+ * 和 ensureReady() 的区别：这里**不弹任何框、不轮询引导、不问定位**，
+ * 只把原生插件状态建起来。App 重启后进程是新的，`BleClient.connect` 在没有
+ * initialize 时会直接拒绝 —— 那正是「退出重进接不回来」的根因。
+ * initialize 本身幂等，已经初始化过再调一次没代价。
+ */
+BleSession.setBootHook(async () => {
+  try {
+    await BleClient.initialize({ androidNeverForLocation: true });
+    RUNTIME.initialized = true;
+  } catch (err) {
+    // 权限没给 / 适配器起不来：交给 availableHook 与后续流程处理，这里不认为「设备没了」
+    console.warn('[ck-ble] 续连前的静默初始化失败', err && (err.message || err));
+    throw err;
   }
 });
 
@@ -716,10 +745,12 @@ async function resumeFromSession(matcher) {
     new CkBluetoothDevice({ deviceId: live.id, name: live.name, localName: live.name });
   if (live.name) device.name = live.name;
   device._restored = true;
-  if (!_restoreToastShown) {
-    _restoreToastShown = true;
-    try { CkUI.toast(`已恢复上次的魔方连接${live.name ? '：' + live.name : ''}`, { type: 'info', timeout: 2200 }); } catch (e) { /* noop */ }
-  }
+  /**
+   * ⚠️ 这里**不许有任何 toast / 提示**。
+   * 用户的心智模型是「一直连着」——只要出现「已恢复上次的连接」这类字样，就等于
+   * 当面告诉他「刚才断过」，把一个本来不该被感知的换页变成了一次断连（真机回执）。
+   * 换页对用户应当完全无感：新页面直接就是已连接。
+   */
   return device;
 }
 
@@ -736,6 +767,9 @@ async function requestDevice(options = {}) {
   // ① 跨页会话优先：站内换页过来时，连接还是热的，别让用户再选一次设备
   const resumed = await resumeFromSession(matcher);
   if (resumed) return resumed;
+
+  // 真要扫描了才提示一次定位服务（续连不走这里，所以不会被它挡住）
+  if (RUNTIME.wantLocationHint) { Promise.resolve(RUNTIME.wantLocationHint()).catch(() => {}); }
 
   const picker = CkUI.devicePicker({
     title: '选择蓝牙设备',
