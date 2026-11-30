@@ -4,10 +4,12 @@
 > 它的工作环境是 **GitHub Codespace**（`.devcontainer/`，见 §3「环境注意」）。
 > 旧仓库：https://gitlink.org.cn/Careful_S/transit（2026-10 由 `tmp` 改名；里面是 `ckarefulon-app/` 子目录形式，
 > **已落后**：没有 `.devcontainer/`、README 仍是「放进站点仓库」的旧口径，**不要再往那边同步**）
-> 状态基线：APK `release/Ckarefulon-1.0.1-133-release.apk`（versionCode 133，签名 CN=Ckarefulon，证书 `4b164aa5…`，v1+v2+v3）
+> 状态基线：APK `release/Ckarefulon-1.0.1-134-release.apk`（versionCode 134，签名 CN=Ckarefulon，证书 `4b164aa5…`，v1+v2+v3）
+> 134 = 133 + 悬浮球修正（去方外框 / 检查时不显示 / 可拖动且记忆位置）。
 > 133 = 132 + 网页下载/导出（`CkDownload`）、更新悬浮球 + 更新管理、App 内客户端（APK）更新
-> （`CkApk` + `builds` 分支 jsDelivr 加速）。**132 可直接覆盖装 133**（同证书）。
-> 上一版基线：`release/Ckarefulon-1.0.1-132-release.apk`（versionCode 132，证书同上）
+> （`CkApk` + `builds` 分支 jsDelivr 加速）。**132 / 133 都可直接覆盖装 134**（同证书）。
+> 上一版基线：`release/Ckarefulon-1.0.1-133-release.apk`（versionCode 133，证书同上）
+> 更早基线：`release/Ckarefulon-1.0.1-132-release.apk`（versionCode 132，证书同上）
 > 更早上一版：`Ckarefulon-1.0.0-131-release.apk`（证书 `dfda920e…` 那一代，私钥已丢失）
 > 130 = 129 + 跨域「网页通道不通自动改走系统通道」；131 = 130 + 失败主机冷却（见 §5「跨域『主机不可达』」条）。
 > **装 131，不要装 130**：130 里凡是连不上的主机，每次请求都要多等一轮原生超时才报错。
@@ -55,7 +57,8 @@
   **跨域** http(s) 交系统 DownloadManager；服务器 `Content-Disposition` 导航由 MainActivity
   的 DownloadListener 兜底。详见 docs/下载与导出.md
 - `src/ui/ck-ui.js` 的 `ball()` + `src/ui/update-panel.js`：更新悬浮球（**球边框就是
-  SVG 进度环**，状态 busy/done/paused/error/update）与「更新管理」面板（暂停/继续/重试/
+  SVG 进度环**，状态 busy/done/paused/error/update；**默认隐藏、只有下载/暂停/完成/
+  发现新版才 show()，可拖动并记忆位置**）与「更新管理」面板（暂停/继续/重试/
   立即刷新/检查/自动检查开关）。暂停会 abort `precacheCore`（新增 `opts.signal`）、
   进度落盘 `ck.update.progress`、暂停标记落盘 `ck.update.paused`（跨页/重启保持），
   自动检查开关落盘 `ck.update.autocheck`。只在站点页面显示，壳启动页不摆
@@ -412,13 +415,15 @@ onlineFallbacks（在线模式按钮）、签名信息。`scripts/write-config.m
 
 ## 6. 待验证
 
-- **133 尚未收到用户真机回执**（2026-11-29 发布，本版三件大事）。重点验：
+- **134 尚未收到用户真机回执**（2026-11-30 发布，133 + 悬浮球修正）。重点验：
   ① **网页下载/导出**：Tools/DarkPDF 导出 PDF → 应保存到系统「下载」目录，完成 toast 带「打开」；
      同源相对路径的下载（离线也能存）、跨域大文件（系统下载器）各试一次；
-  ② **更新悬浮球**：改站点内容后进 App，右下角应出现「球边框=进度环」的悬浮球，
+  ② **悬浮球**：**平时不该出现**（检查阶段不显示）；改站点内容后下载时才出现，
+     是**圆形**（无方外框）、可拖到任意位置、下次进 App 位置还在；
      点球进更新管理；试「暂停更新」→ 切页/重启仍保持暂停 →「继续更新」只补未下载的文件；
-  ③ **客户端更新**：133 装好后更新管理里应显示「客户端已是最新」；等下次 134 发布后，
+  ③ **客户端更新**：134 装好后更新管理里应显示「客户端已是最新」；等 135 发布后，
      验证发现新版本 → 下载（jsDelivr 源）→ 安装（首次会要求允许「安装未知应用」）。
+     （注意：jsDelivr 对分支清单有 ~12h 缓存，客户端并行取 raw 兜底，实测有效）
   ④ 顺带确认没伤到别的：站点打开、蓝牙、云同步、断网冷启动、普通浏览器里的下载行为
 
 - **131 尚未收到用户真机回执**（130 已作废，别装）。这一版专门查两件事
