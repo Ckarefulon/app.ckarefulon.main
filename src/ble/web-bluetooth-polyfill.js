@@ -539,6 +539,7 @@ class CkBluetoothRemoteGATTServer {
         );
         this.connected = true;
         this._services = null;
+        try { BleRecorder.recordDevice(this.device); } catch (e) { /* noop */ }
         // 跨页会话：把「连的是哪台」记下来，站内换页时下一个页面据此接回去
         // （见 ./session.js）。原生链路本身在换文档时不断，断的只是页面认知。
         BleSession.remember(this.device);
@@ -598,6 +599,8 @@ class CkBluetoothRemoteGATTServer {
   async getPrimaryService(uuid) {
     const u = expandUuid(uuid);
     const services = await this._fetchServices();
+    // 奇艺/部分协议只调单数版本，服务结构要在这里也记一份（差分用的假设备要靠它）
+    try { BleRecorder.recordServices(this.device.deviceId, services); } catch (e) { /* noop */ }
     const found = services.find((s) => expandUuid(s.uuid) === u);
     if (!found) throw bleError(`No service with UUID ${uuid}`, 'NotFoundError');
     return new CkBluetoothRemoteGATTService(this, found);
@@ -653,6 +656,7 @@ class CkBluetoothDevice extends Emitter {
      */
     const cachedAdv = BleAdvCache.replayAdvertisement(this.deviceId);
     if (cachedAdv) {
+      try { BleRecorder.recordDevice(this); BleRecorder.recordAdvertisement(this, { manufacturerData: cachedAdv.manufacturerData, serviceData: cachedAdv.serviceData }); } catch (e) { /* noop */ }
       this.watchingAdvertisements = true;
       if (options.signal && options.signal.aborted) { this.watchingAdvertisements = false; return; }
       const adv = {

@@ -63,6 +63,23 @@ export function recordAdvertisement(device, adv) {
   state.adv = { cic: String(cic), hex: hexOf(dv) };
 }
 
+/**
+ * 只记设备身份（连接成功就会调用）。
+ * 广播不一定每个协议都查（有的直接连），所以身份要独立记一份。
+ */
+export function recordDevice(device) {
+  if (!state.on || !device) return;
+  const id = device.deviceId || device.id || '';
+  if (!id) return;
+  if (!state.device || state.device.deviceId !== id) {
+    state.device = { name: device.name || device.localName || '', deviceId: id };
+    state.adv = null;
+    state.services = null;
+  } else if (!state.device.name && (device.name || device.localName)) {
+    state.device.name = device.name || device.localName;
+  }
+}
+
 /** 记录设备形状（服务 / 特征） */
 export function recordServices(deviceId, services) {
   if (!state.on) return;
@@ -134,6 +151,7 @@ export function stop() {
 
 export const BleRecorder = {
   start, stop, status, isRecording,
+  recordDevice,
   recordAdvertisement, recordServices, recordFrame, recordWrite,
   /** 调试：取当前已录内容的快照（不停止录制） */
   peek() {
