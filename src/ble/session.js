@@ -73,6 +73,18 @@ export function setBootHook(fn) {
   bootHook = typeof fn === 'function' ? fn : null;
 }
 
+/**
+ * 诊断日志（环形，最多 60 条）。
+ * 只在真机上出问题时用：`CkApp.bluetooth.session.log()` 直接看全过程，
+ * 不用连电脑翻 console。记的是「发生了什么」，不含用户数据。
+ */
+const LOG_MAX = 60;
+const logRing = [];
+function trace(msg) {
+  logRing.push(String(new Date().toISOString().slice(11, 23)) + ' ' + msg);
+  if (logRing.length > LOG_MAX) logRing.shift();
+}
+
 const state = {
   /** { id, name } | null —— 当前「还活着」的设备 */
   device: null,
@@ -229,6 +241,7 @@ export function release(reason = 'manual') {
  * 后面那次 BleClient.connect，那一步的失败才是可信的。
  */
 export async function probe(deviceId) {
+  trace('probe()');
   const id = deviceId || (state.device && state.device.id);
   if (!id) return false;
   try {
@@ -281,9 +294,11 @@ export function ensureLive() {
           return null;
         }
       }
-      if (await probe(state.device.id)) return { ...state.device };
+      if (await probe(state.device.id)) { trace('ensureLive: 链路还活着'); return { ...state.device }; }
       try {
+        trace('ensureLive: 链路断了，尝试直连');
         await BleClient.connect(state.device.id, () => {}, { timeout: 8000 });
+        trace('ensureLive: 直连成功');
         return { ...state.device };
       } catch (err) {
         const msg = String((err && (err.message || err)) || '');
@@ -342,6 +357,7 @@ export function forget(deviceId) {
  * 自己的代码更新，壳只负责把设备选择器跳过）。
  */
 export async function attach(fn) {
+  trace('attach() 收到页面连接函数');
   if (typeof fn === 'function') attachFn = fn;
   if (!attachFn || attachState !== 'idle') return;
   if (!nowInCubeZone()) return;
@@ -349,8 +365,10 @@ export async function attach(fn) {
   if (!state.device) return;
 
   attachState = 'running';
+  trace('attach: 开始 ensureLive');
   const live = await ensureLive();
   if (!live) {
+    trace('attach: ensureLive 失败 → 不接续');
     attachState = 'idle';
     try { window.dispatchEvent(new CustomEvent('ckapp:ble-attach-failed')); } catch (e) { /* noop */ }
     return;
@@ -364,6 +382,7 @@ export async function attach(fn) {
     try { window.dispatchEvent(new CustomEvent('ckapp:ble-attach-failed')); } catch (e) { /* noop */ }
     return;
   }
+  trace('attach: 已回调页面连接函数');
   attachState = 'done';
 }
 
@@ -389,6 +408,7 @@ export function onAppState(isActive) {
  */
 export function init() {
   load();
+  trace('init path=' + (typeof location !== 'undefined' ? location.pathname : '?') + ' zone=' + (nowInCubeZone() ? 'cube' : 'other') + ' session=' + (state.device ? state.device.id : 'none'));
   if (!state.device) return;
   if (state.deadline && Date.now() >= state.deadline) { release('expired'); return; }
   if (nowInCubeZone()) cancelGrace();
@@ -424,6 +444,8 @@ export const BleSession = {
   device() { return state.device ? { ...state.device } : null; },
   /** 本页是否会被自动接续（站点可用来先显示「正在恢复连接…」） */
   willResume() { return this.isLive() && nowInCubeZone(); },
+  /** 诊断日志（真机排查用） */
+  log() { return logRing.slice(); },
   /** 调试/面板用快照 */
   snapshot() {
     return {

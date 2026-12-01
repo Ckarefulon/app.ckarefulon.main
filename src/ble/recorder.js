@@ -19,10 +19,10 @@
  *   CkApp.bluetooth.recorder.status()  // 看录了多少条
  */
 
-const MAX_FRAMES = 6000;   // 一次录制上限（约几分钟的转动，够定位问题；防止撑爆内存）
+const MAX_FRAMES = 4000;   // 环形缓冲上限（约几千步，够定位问题；防止一直占内存）
 
 const state = {
-  on: false,
+  on: true,   // 默认常驻录制（环形缓冲）：用户不必掐点，随时 stop() 导出最近一段
   device: null,
   adv: null,
   services: null,
@@ -50,8 +50,13 @@ function hexOf(value) {
 /** 记录广播（MAC 在这里面） */
 export function recordAdvertisement(device, adv) {
   if (!state.on) return;
-  if (!state.device) state.device = { name: device.name || '', deviceId: device.deviceId || '' };
-  if (state.adv) return;   // 只留第一份，和真实链路一致（连上后就不再广播）
+  const id = (device && (device.deviceId || device.id)) || '';
+  if (!state.device || state.device.deviceId !== id) {
+    state.device = { name: (device && device.name) || '', deviceId: id };
+    state.adv = null;        // 换设备就重新记广播
+    state.services = null;
+  }
+  if (state.adv) return;     // 同一台设备只留第一份（连上后就不再广播）
   const cic = adv && adv.manufacturerData ? [...adv.manufacturerData.keys()][0] : undefined;
   const dv = adv && adv.manufacturerData ? adv.manufacturerData.get(cic) : null;
   if (!dv) return;
@@ -70,15 +75,15 @@ export function recordServices(deviceId, services) {
 /** 记录一条通知 */
 export function recordFrame(charUuid, value) {
   if (!state.on) return;
-  if (state.frames.length >= MAX_FRAMES) { state.truncated = true; return; }
   state.frames.push({ char: String(charUuid), hex: hexOf(value) });
+  if (state.frames.length > MAX_FRAMES) { state.frames.shift(); state.truncated = true; }
 }
 
 /** 记录协议写出去的数据 */
 export function recordWrite(charUuid, value) {
   if (!state.on) return;
-  if (state.written.length >= MAX_FRAMES) return;
   state.written.push({ char: String(charUuid), hex: hexOf(value) });
+  if (state.written.length > MAX_FRAMES) state.written.shift();
 }
 
 export function isRecording() { return state.on; }
