@@ -1,0 +1,15 @@
+{
+  "versionName": "1.1.0",
+  "versionCode": 145,
+  "size": 5225011,
+  "sha256": "eee32d118d8760f039dbeea2ff4bdee4ae7a367ae979352ee635ef8c75e2c342",
+  "file": "apk/Ckarefulon-1.1.0-145-release.apk",
+  "apkUrls": [
+    "https://fastly.jsdelivr.net/gh/Ckarefulon/app.ckarefulon.main@builds/apk/Ckarefulon-1.1.0-145-release.apk",
+    "https://raw.githubusercontent.com/Ckarefulon/app.ckarefulon.main/builds/apk/Ckarefulon-1.1.0-145-release.apk",
+    "https://github.com/Ckarefulon/app.ckarefulon.main/releases/download/apk-1.1.0-145/Ckarefulon-1.1.0-145-release.apk"
+  ],
+  "commit": "7b5742072073b85f828a5ebd3391fc3fa5c4f141",
+  "tag": "apk-1.1.0-145",
+  "publishedAt": "2026-12-01T06:01:51.578Z"
+}
