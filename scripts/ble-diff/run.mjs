@@ -83,6 +83,10 @@ globalThis.console = { log: function(){}, error: function(){}, warn: function(){
 globalThis.$ = function(){};
 globalThis.localStorage = { _m:{}, getItem:function(k){ return this._m[k]||null; }, setItem:function(k,v){ this._m[k]=String(v); } };
 globalThis.setTimeout = globalThis.setTimeout || function(fn){ return fn(); };
+/* 差分环境里没有 prompt/confirm：加密魔方拿不到 MAC 时站点会去 prompt，
+   这里明确报错，避免「静默用错 MAC 解出垃圾」被当成通过。 */
+globalThis.prompt = function (msg) { throw new Error('协议请求输入 MAC，但录制里既没有 adv 也没有 mac 字段：' + msg); };
+globalThis.confirm = function () { return false; };
 globalThis.clearTimeout = globalThis.clearTimeout || function(){};
 `;
 
@@ -112,6 +116,11 @@ async function runNode(capText) {
     vm.runInContext(fs.readFileSync(f, 'utf8'), sandbox, { filename: f });
   }
   vm.runInContext(fs.readFileSync(KIT, 'utf8'), sandbox, { filename: KIT });
+  const capObj = JSON.parse(capText);
+  if (capObj.mac) {
+    // 站点的 MAC 存在 localStorage['smartCubeMacMap'] = { last: 'AA:BB:...' }
+    sandbox.localStorage.setItem('smartCubeMacMap', JSON.stringify({ last: String(capObj.mac) }));
+  }
   vm.runInContext(`globalThis.__cap = ${capText};`, sandbox, { filename: 'capture' });
 
   const result = await vm.runInContext(
@@ -128,6 +137,10 @@ function runQuickJs(capText) {
   for (const f of PROTOCOL_FILES) parts.push(fs.readFileSync(f, 'utf8'));
   parts.push(fs.readFileSync(KIT, 'utf8'));
   parts.push(`globalThis.__cap = ${capText};`);
+  try {
+    const capObj = JSON.parse(capText);
+    if (capObj.mac) parts.push(`localStorage.setItem('smartCubeMacMap', JSON.stringify({ last: ${JSON.stringify(String(capObj.mac))} }));`);
+  } catch (e) { /* 交给后面的 JSON.parse 报错 */ }
   // QuickJS 的 std/os 用来 print；结果用 JSON 打到 stdout
   parts.push(`
 BleDiffKit.runTrace(GiikerCube, __cap).then(function (r) {
