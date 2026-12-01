@@ -4,10 +4,11 @@
 > 它的工作环境是 **GitHub Codespace**（`.devcontainer/`，见 §3「环境注意」）。
 > 旧仓库：https://gitlink.org.cn/Careful_S/transit（2026-10 由 `tmp` 改名；里面是 `ckarefulon-app/` 子目录形式，
 > **已落后**：没有 `.devcontainer/`、README 仍是「放进站点仓库」的旧口径，**不要再往那边同步**）
-> 状态基线：APK `release/Ckarefulon-1.1.0-143-release.apk`（versionCode 143，versionName **1.1.0**，证书 `4b164aa5…`，sha256 `9681003d…`，CI 出包 apk-1.1.0-143）
+> 状态基线：APK `release/Ckarefulon-1.1.0-144-release.apk`（versionCode 144，versionName **1.1.0**，证书 `4b164aa5…`，sha256 `d1c2a763…`，CI 出包 apk-1.1.0-144）
 > 141 = 139/140 之上加了**差分验证工具 + 真实数据录制器**（`CkApp.bluetooth.recorder`）。
 > 142 = 141 + release 包打开 WebView 远程调试（`android.webContentsDebuggingEnabled`）→ chrome://inspect 能连。
-> **143 = 142 + 录制器改常驻环形缓冲 + 接续诊断日志**。
+> 143 = 142 + 录制器改常驻环形缓冲 + 接续诊断日志。
+> **144 = 143 + 录制补齐设备身份/广播/服务结构**（143 的录制缺这三样，差分跑不起来）。
 > 142 的录制器要求「先 start() 再连接」，用户实际用下来导出的是空文件（frames/adv 全无），
 > 所以 143 改成默认常驻录制、随时 stop() 导出。
 > ⚠️ 这一版仍是「页面级续连」方案，**架构重构（原生 QuickJS 宿主）还没开始**——按用户要求先验证再动。
