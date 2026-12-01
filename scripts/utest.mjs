@@ -1431,5 +1431,86 @@ const { normalizeNativeBody } = await import(new URL('../src/net/precache.js', i
   }
 }
 
+
+/* ============ 7) 广播回放：加密魔方续连时不再弹 MAC ============ */
+// 真机回执：「等了半天，然后告诉我要填 MAC」。
+// 根因不是「没扫广播」，而是 **BLE 一建立 GATT 连接就停止广播** —— 跨页续连时
+// 会话层已经先连上了，站点 `waitForAdvs()` 等不到广播 → 10 秒超时 → 弹 MAC。
+// 修法：首次连接（魔方还在广播）时把 manufacturerData 原样存下，续连时回放。
+{
+  const BLE_STUB = `
+    const S = globalThis.__BLE__;
+    export const ScanMode = { LOW_POWER: 0, BALANCED: 1, LOW_LATENCY: 2 };
+    export const BleClient = {
+      initialize: () => Promise.resolve(),
+      isEnabled: () => Promise.resolve(true),
+      isLocationEnabled: () => Promise.resolve(true),
+      getServices: () => Promise.resolve([]),
+      connect: (id) => S.connect(id),
+      disconnect: (id) => S.disconnect(id),
+      getConnectedDevices: () => Promise.resolve(S.connected ? [{ deviceId: 'AA:BB:CC:DD:EE:FF' }] : []),
+      startNotifications: () => Promise.resolve(),
+      stopNotifications: () => Promise.resolve(),
+      read: () => Promise.resolve(new DataView(new ArrayBuffer(1))),
+    };
+  `;
+  const UI_STUB = `export const CkUI = { confirm: async () => true, toast: () => {}, devicePicker: () => { throw new Error('不该弹选择器'); } };`;
+
+  const out = await esbuild.build({
+    stdin: {
+      contents: `import { BleAdvCache } from ${JSON.stringify(path.join(ROOT, 'src/ble/adv-cache.js'))};\n`
+        + `export { BleAdvCache };`,
+      resolveDir: ROOT,
+      loader: 'js',
+    },
+    bundle: true, format: 'esm', write: false, platform: 'neutral', logLevel: 'silent',
+  });
+  const advFile = path.join(paths.build, 'ble-adv-test.mjs');
+  fs.writeFileSync(advFile, out.outputFiles[0].text);
+
+  globalThis.window = globalThis;
+  globalThis.localStorage = {
+    m: new Map(),
+    getItem(k) { return this.m.has(k) ? this.m.get(k) : null; },
+    setItem(k, v) { this.m.set(k, String(v)); },
+    removeItem(k) { this.m.delete(k); },
+  };
+
+  const mod = await import(`${pathToFileURL(advFile).href}?v=${Date.now()}`);
+
+  // GAN 的广播：CIC 0x0b01 / 0x0001 之类，末尾 6 字节是 MAC（倒序）
+  const mk = (bytes) => new DataView(new Uint8Array(bytes).buffer);
+  const ganAdv = {
+    manufacturerData: new Map([[0x0b01, mk([0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x00, 0x00, 0x01, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66])]]),
+    serviceData: new Map(),
+  };
+
+  check('广播：没有记录时回放返回 null（调用方退回真扫）', mod.BleAdvCache.replayAdvertisement('AA:BB:CC:DD:EE:FF') === null);
+
+  const saved = mod.BleAdvCache.rememberAdvertisement('AA:BB:CC:DD:EE:FF', ganAdv);
+  check('广播：收到广播时能存下快照', saved === true);
+  check('广播：存过之后 has() 为真', mod.BleAdvCache.has('AA:BB:CC:DD:EE:FF'));
+
+  const replay = mod.BleAdvCache.replayAdvertisement('AA:BB:CC:DD:EE:FF');
+  check('广播：回放拿到 manufacturerData', !!replay && replay.manufacturerData instanceof Map);
+  const dv = replay && replay.manufacturerData.get(0x0b01);
+  check('广播：回放的字节与原始一致（逐字节）',
+    !!dv && dv.byteLength === 15 && dv.getUint8(0) === 0x01 && dv.getUint8(14) === 0x66,
+    dv ? `len=${dv.byteLength}` : 'null');
+  check('广播：CIC 键仍是数字（站点按 CIC 查表）', !!replay && typeof [...replay.manufacturerData.keys()][0] === 'number');
+
+  // 站点那套取 MAC 的口径（gancube.js）：末尾 6 字节倒序
+  const mac = [];
+  for (let i = 0; i < 6; i++) mac.push((dv.getUint8(dv.byteLength - i - 1) + 0x100).toString(16).slice(1));
+  check('广播：按站点口径能算出 MAC（续连不再弹输入框）', mac.join(':') === '66:55:44:33:22:11', mac.join(':'));
+
+  // 空广播不该覆盖已有记录
+  mod.BleAdvCache.rememberAdvertisement('AA:BB:CC:DD:EE:FF', { manufacturerData: new Map(), serviceData: new Map() });
+  check('广播：空包不覆盖已有快照', mod.BleAdvCache.has('AA:BB:CC:DD:EE:FF'));
+
+  mod.BleAdvCache.forgetAdvertisement('AA:BB:CC:DD:EE:FF');
+  check('广播：主动断开时能清掉快照', !mod.BleAdvCache.has('AA:BB:CC:DD:EE:FF'));
+}
+
 log.info(`utest：${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

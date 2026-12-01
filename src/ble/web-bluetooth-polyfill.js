@@ -21,6 +21,8 @@
 import { BleClient, ScanMode } from '@capacitor-community/bluetooth-le';
 import { CkUI } from '../ui/ck-ui.js';
 import { BleSession } from './session.js';
+import { BleAdvCache } from './adv-cache.js';
+import { BleRecorder } from './recorder.js';
 
 /* ============================ 工具函数 ============================ */
 
@@ -396,6 +398,7 @@ class CkBluetoothRemoteGATTCharacteristic extends Emitter {
   async writeValue(buffer) {
     this._assertConnected();
     const value = toDataView(buffer);
+    try { BleRecorder.recordWrite(this.uuid, value); } catch (e) { /* noop */ }
     try {
       await BleClient.write(this._id, this.service.uuid, this.uuid, value);
       this.value = value;
@@ -424,6 +427,11 @@ class CkBluetoothRemoteGATTCharacteristic extends Emitter {
       await BleClient.startNotifications(this._id, this.service.uuid, this.uuid, (value) => {
         const dv = toDataView(value);
         this.value = dv;
+        /**
+         * 录制真实数据（仅在 CkApp.bluetooth.recorder.start() 之后生效）。
+         * 差分验证需要**原样的字节**：必须记在最底层，不能记在解析之后。
+         */
+        try { BleRecorder.recordFrame(this.uuid, dv); } catch (e) { /* noop */ }
         this._dispatch('characteristicvaluechanged', { value: dv, target: this });
       });
       this._notifying = true;
@@ -551,6 +559,12 @@ class CkBluetoothRemoteGATTServer {
     this._services = null;
     // 用户主动断开：会话作废，下一个页面不该再把它接回来
     BleSession.forget(this.device.deviceId);
+    /**
+     * 广播快照要一起清：它只在「同一台设备、紧接着的续连」这个窗口里有意义。
+     * 用户主动断开说明这段关系结束了，留着可能在下次连到别的魔方时回放旧包
+     * （回放错厂商数据比不自动填 MAC 更糟：会拿错密钥一路解密失败）。
+     */
+    BleAdvCache.forgetAdvertisement(this.device.deviceId);
     BleClient.disconnect(this.device.deviceId).catch(() => {});
   }
 
@@ -577,6 +591,7 @@ class CkBluetoothRemoteGATTServer {
 
   async getPrimaryServices() {
     const services = await this._fetchServices();
+    try { BleRecorder.recordServices(this.device.deviceId, services); } catch (e) { /* noop */ }
     return services.map((s) => new CkBluetoothRemoteGATTService(this, s));
   }
 
@@ -621,6 +636,48 @@ class CkBluetoothDevice extends Emitter {
   async watchAdvertisements(options = {}) {
     await ensureReady();
     if (this.watchingAdvertisements) return;
+
+    /**
+     * ★ 广播回放（见 ./adv-cache.js）
+     *
+     * BLE 设备**一建立 GATT 连接就停止广播**。跨页续连时我们已经先连上了，
+     * 魔方不再广播 → 站点的 `waitForAdvs()` 永远等不到 → 10 秒超时 → 弹 MAC 框。
+     *
+     * 首次连接时（那时魔方还在广播）我们把 manufacturerData 原样存了下来，
+     * 这里直接**当成一条刚收到的广播**回放给它：站点拿去做自己的 MAC 解析，
+     * 不用扫、不用等、不弹框。而且这是「站点原有数据流的延续」，不是特例分支 ——
+     * 站点代码一行都不用改，将来加新型号也照旧。
+     *
+     * 注意顺序：先回放、再（如果有必要）真扫。回放是异步派发的（下一个微任务），
+     * 因为站点是「先 addEventListener 再 await」的写法，同步派发会漏掉监听。
+     */
+    const cachedAdv = BleAdvCache.replayAdvertisement(this.deviceId);
+    if (cachedAdv) {
+      this.watchingAdvertisements = true;
+      if (options.signal && options.signal.aborted) { this.watchingAdvertisements = false; return; }
+      const adv = {
+        type: 'advertisementreceived',
+        device: this,
+        name: this.name,
+        rssi: typeof this.rssi === 'number' ? this.rssi : undefined,
+        manufacturerData: cachedAdv.manufacturerData,
+        serviceData: cachedAdv.serviceData,
+        uuids: this.uuids.slice(),
+        /** 原生扩展标记：这条是回放的（调试/排查用，站点不读它） */
+        __ckReplayed: true,
+      };
+      this._lastAdv = adv;
+      let stopped = false;
+      const stop = () => { stopped = true; };
+      if (options.signal) options.signal.addEventListener('abort', stop, { once: true });
+      const deliver = () => {
+        if (stopped) return;
+        this._dispatch('advertisementreceived', adv);
+      };
+      Promise.resolve().then(deliver);
+      return;
+    }
+
     this.watchingAdvertisements = true;
 
     const signal = options.signal;
@@ -648,6 +705,13 @@ class CkBluetoothDevice extends Emitter {
         rawAdvertisement: res.rawAdvertisement ? toDataView(res.rawAdvertisement) : undefined,
       };
       this._lastAdv = adv;
+      /**
+       * 顺手把这份广播存下来 —— 下次续连时用它回放（见 ./adv-cache.js）。
+       * 只存有实际厂商/服务数据的那些包（魔方开机后先发几条空包很正常）。
+       */
+      try { BleAdvCache.rememberAdvertisement(this.deviceId, adv); } catch (e) { /* noop */ }
+      // 录制：广播里的 manufacturerData 就是加密魔方的 MAC 来源，真实数据必须有它
+      try { BleRecorder.recordAdvertisement(this.device, adv); } catch (e) { /* noop */ }
       this._dispatch('advertisementreceived', adv);
     });
 
@@ -939,6 +1003,10 @@ export const CkBle = {
   BleClient,
   /** 跨页会话：换页续连 / 1 分钟宽限 / 探活（见 ./session.js） */
   session: BleSession,
+  /** 广播快照：续连时回放给站点拿 MAC（见 ./adv-cache.js） */
+  advCache: BleAdvCache,
+  /** 真实数据录制器（见 ./recorder.js）——差分验证的第一步 */
+  recorder: BleRecorder,
 };
 
 export default CkBle;

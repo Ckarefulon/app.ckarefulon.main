@@ -1,8 +1,8 @@
 {
   "appId": "app.ckarefulon.main",
   "appName": "Ckarefulon",
-  "versionName": "1.0.1",
-  "versionCode": 139,
+  "versionName": "1.1.0",
+  "versionCode": 140,
   "signer": {
     "name": "Ckarefulon",
     "keyAlias": "Ckarefulon",
