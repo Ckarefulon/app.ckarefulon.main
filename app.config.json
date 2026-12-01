@@ -208,7 +208,9 @@
     },
     "backgroundColor": "#161328",
     "accentColor": "#24F0EA",
-    "webScheme": "http"
+    "webScheme": "http",
+    "webContentsDebugging": true,
+    "_comment-webContentsDebugging": "true = release 包也允许 chrome://inspect 远程调试（排查蓝牙用）；不想开改 false 重出包。"
   },
   "publish": {
     "comment": "npm run ota:publish 把产物复制到站点仓库的 app-ota/ 并推送。remotes 为 git remote 名称，留空表示只复制不推送。",

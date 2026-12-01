@@ -36,6 +36,13 @@ const out = {
     // 这本是给"硬件键盘/特殊设备"兜底的开关，软键盘场景必须关。
     captureInput: false,
     backgroundColor: android.backgroundColor || '#161328',
+    /**
+     * release 包默认**关**远程调试（Capacitor 的默认值是「debug 构建才开」）。
+     * 排查蓝牙这类只在真机出现的问题时，把 app.config.json 的
+     * android.webContentsDebugging 设为 true，chrome://inspect 才看得到这个 App。
+     * 注意键在 android 下面（Capacitor 读 android.webContentsDebuggingEnabled）。
+     */
+    webContentsDebuggingEnabled: cfg.android?.webContentsDebugging === true,
   },
   plugins: {
     SplashScreen: {

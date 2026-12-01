@@ -15,7 +15,8 @@
   "android": {
     "allowMixedContent": false,
     "captureInput": false,
-    "backgroundColor": "#161328"
+    "backgroundColor": "#161328",
+    "webContentsDebuggingEnabled": true
   },
   "plugins": {
     "SplashScreen": {
