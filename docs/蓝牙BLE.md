@@ -191,3 +191,25 @@ CkBleResume.snapshot()               // 站点侧读到的同一份快照
    1 分钟内回到工具页 → 连接还在，且自动接回；
 ③ App 切后台满 1 分钟 → 断开；不满 1 分钟回来 → 仍连着；
 ④ 点「断开」后再进另一个工具页 → **不应**自动接回（会话已作废）。
+
+## 8. 真机调试入口（142+）
+
+release 包默认**关** WebView 远程调试（Capacitor 只在 debug 构建开），所以 `chrome://inspect`
+看不到本 App。142 起用配置开关打开：
+
+- `app.config.json → android.webContentsDebugging = true`
+  → 生成到 `capacitor.config.json → android.webContentsDebuggingEnabled`
+  （⚠️ Capacitor 读的是 **android 下面**那个键，顶层同名不生效，见 `CapConfig.java:286`）
+- 装包 → USB 连电脑 → Chrome 打开 `chrome://inspect` → 选中 App 的 WebView → Console
+
+常用命令：
+
+```js
+CkApp.bluetooth.recorder.start()     // ⚠️ 必须在连接魔方之前（MAC 只在广播里）
+CkApp.bluetooth.recorder.status()    // 看录了多少帧
+const cap = CkApp.bluetooth.recorder.stop()
+CkApp.download.save(new Blob([JSON.stringify(cap, null, 2)], { type: 'application/json' }),
+  { name: 'cube-capture.json' })      // 落到手机「下载/Ckarefulon/」
+```
+
+不想长期开着就把 `webContentsDebugging` 改回 false 重出包。

@@ -4,9 +4,10 @@
 > 它的工作环境是 **GitHub Codespace**（`.devcontainer/`，见 §3「环境注意」）。
 > 旧仓库：https://gitlink.org.cn/Careful_S/transit（2026-10 由 `tmp` 改名；里面是 `ckarefulon-app/` 子目录形式，
 > **已落后**：没有 `.devcontainer/`、README 仍是「放进站点仓库」的旧口径，**不要再往那边同步**）
-> 状态基线：APK `release/Ckarefulon-1.1.0-141-release.apk`（versionCode 141，versionName **1.1.0**，证书 `4b164aa5…`，
-> sha256 `cb9d9902…`，CI `Build Android APK` 出包，Release 标签 `apk-1.1.0-141`）
+> 状态基线：APK `release/Ckarefulon-1.1.0-142-release.apk`（versionCode 142，versionName **1.1.0**，证书 `4b164aa5…`，sha256 `fff4930c…`，CI 出包，Release 标签 `apk-1.1.0-142`）
 > 141 = 139/140 之上加了**差分验证工具 + 真实数据录制器**（`CkApp.bluetooth.recorder`）。
+> **142 = 141 + release 包打开 WebView 远程调试**（`android.webContentsDebuggingEnabled`），
+> 装 142 才能用 chrome://inspect 连上真机控制台执行 recorder 命令。
 > ⚠️ 这一版仍是「页面级续连」方案，**架构重构（原生 QuickJS 宿主）还没开始**——按用户要求先验证再动。
 > 上一版基线：APK `release/Ckarefulon-1.0.1-139-release.apk`（versionCode 139，签名 CN=Ckarefulon，证书 `4b164aa5…`，v1+v2+v3，
 > sha256 `fe30f984…`；**CI `Build Android APK` 出的包**，Release 标签 `apk-1.0.1-139`）
