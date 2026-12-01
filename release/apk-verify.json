@@ -1,7 +1,7 @@
 {
-  "apk": "Ckarefulon-1.1.0-142-release.apk",
-  "bytes": 5224220,
-  "sha256": "fff4930c96e3e86c5c925376bc29292bf8d1a9b234ba35a5bea2d417a815c29a",
+  "apk": "Ckarefulon-1.1.0-143-release.apk",
+  "bytes": 5224794,
+  "sha256": "9681003d1e398f22b4d9c00bb61f85eb241c28936fe52bb727f45c0945f98f09",
   "signer": {
     "verified": true,
     "schemes": [
@@ -13,7 +13,7 @@
   },
   "info": {
     "package": "app.ckarefulon.main",
-    "versionCode": "142",
+    "versionCode": "143",
     "versionName": "1.1.0",
     "minSdk": "24",
     "targetSdk": "36",
@@ -61,7 +61,7 @@
       "ok": true
     },
     {
-      "name": "versionCode = 142",
+      "name": "versionCode = 143",
       "ok": true
     },
     {
@@ -107,11 +107,11 @@
   ],
   "shell": {
     "files": 9,
-    "bytes": 393341
+    "bytes": 394933
   },
   "freshness": {
     "config": true,
     "staleFiles": []
   },
-  "verifiedAt": "2026-12-01T03:34:32.500Z"
+  "verifiedAt": "2026-12-01T04:03:46.779Z"
 }
