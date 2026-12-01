@@ -171,7 +171,16 @@ const cfgFresh = !!apkCfg && stable(apkCfg.android || {}) === stable(wantCfg.and
  * 抹掉之后剩下的就是真正的源码差异 —— 这条检查本来要防的就是它。
  */
 const STAMP_RE = /(stamp|builtAt|nativeBuild|version)"?:\s*"[^"]*"/g;
-const normalizeRuntime = (buf) => (buf ? buf.toString('utf8').replace(STAMP_RE, '$1":""') : null);
+/**
+ * 预缓存清单 `allPaths` 也要抹掉：它是**构建时抓的站点文件快照**，
+ * CI 与本地抓到的文件数可能不同（本地实测 231 个 /Cube/ 条目，CI 出的包里 171 个），
+ * 属于「数据」而非「代码」，拿来判"代码是否进包"只会误报。
+ * 真正要防的是「改了代码却没进包」，那部分不受影响。
+ */
+const ALLPATHS_RE = /"allPaths":\[[^\]]*\]/g;
+const normalizeRuntime = (buf) => (buf ? buf.toString('utf8')
+  .replace(STAMP_RE, '$1":""')
+  .replace(ALLPATHS_RE, '"allPaths":[]') : null);
 const isFresh = (f) => {
   const inApk = extractZip(apk, `assets/public/${f}`);
   const src = path.join(paths.www, f);

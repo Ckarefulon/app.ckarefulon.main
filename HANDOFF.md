@@ -4,7 +4,11 @@
 > 它的工作环境是 **GitHub Codespace**（`.devcontainer/`，见 §3「环境注意」）。
 > 旧仓库：https://gitlink.org.cn/Careful_S/transit（2026-10 由 `tmp` 改名；里面是 `ckarefulon-app/` 子目录形式，
 > **已落后**：没有 `.devcontainer/`、README 仍是「放进站点仓库」的旧口径，**不要再往那边同步**）
-> 状态基线：APK `release/Ckarefulon-1.0.1-139-release.apk`（versionCode 139，签名 CN=Ckarefulon，证书 `4b164aa5…`，v1+v2+v3，
+> 状态基线：APK `release/Ckarefulon-1.1.0-141-release.apk`（versionCode 141，versionName **1.1.0**，证书 `4b164aa5…`，
+> sha256 `cb9d9902…`，CI `Build Android APK` 出包，Release 标签 `apk-1.1.0-141`）
+> 141 = 139/140 之上加了**差分验证工具 + 真实数据录制器**（`CkApp.bluetooth.recorder`）。
+> ⚠️ 这一版仍是「页面级续连」方案，**架构重构（原生 QuickJS 宿主）还没开始**——按用户要求先验证再动。
+> 上一版基线：APK `release/Ckarefulon-1.0.1-139-release.apk`（versionCode 139，签名 CN=Ckarefulon，证书 `4b164aa5…`，v1+v2+v3，
 > sha256 `fe30f984…`；**CI `Build Android APK` 出的包**，Release 标签 `apk-1.0.1-139`）
 > **139 = 蓝牙跨页续连的全部修复版**（退出重进能接回 / 换页全程无「未连接」/ 无恢复提示）。
 > 136–138 是中间版，136/137/138 运行时相同但**都带着「退出重进接不回来」的 bug**，别用。
@@ -164,6 +168,11 @@ onlineFallbacks（在线模式按钮）、签名信息。`scripts/write-config.m
   且只在真要扫描（打开选择器）时提示。**这条历史上害过一次真机回执**。
 - **别用「未连接」这种词去提示「恢复成功」**：换成「已恢复上次的连接」只是自证断过。
   用户要的是无感 —— 状态位全程只有一个值（已连接）。见 `src/ble/preset.js`。
+- **CI 出的包与本地构建「代码不完全一致」是已知现象，别当回归**（141 查清）：
+  内嵌的预缓存清单 `allPaths` 是**构建时抓的站点快照**，CI 与本地抓到的文件数可能不同
+  （实测本地 231 个 `/Cube/` 条目、CI 包内 171 个）。抹掉构建戳和 `allPaths` 后仍有约 190 字节
+  差异，来自 esbuild 压缩时**标识符分配顺序**受清单长度影响（`$` vs `O`），不是源码差异。
+  → `verify-apk` 这条只作报告，不据此拒收 CI 产物。
 - **`verify-apk` 的「网页代码与当前构建一致」必须忽略构建戳**（2026-11 踩）：
   `ck-app.js`/`ck-site.js` 里嵌了 `stamp`/`builtAt`/`nativeBuild`/`version` 四个字段，
   同一个源码在 CI 和本地各构建一次，字节必然不同。以前逐字节硬比，导致
@@ -481,6 +490,9 @@ onlineFallbacks（在线模式按钮）、签名信息。`scripts/write-config.m
 
 ## 6. 待验证
 
+- **141 的下一步不是装了就完事**：要在 App 里**录一段真实蓝牙数据**再跑差分验证，通过才动架构。
+  步骤见 `scripts/ble-diff/captures/README.md`；`CkApp.bluetooth.recorder.start()` 必须在**连接之前**
+  调用（加密魔方的 MAC 只在广播里出现，连上后设备就不广播了）。
 - **139 尚未收到用户真机回执**（2026-11-30 发布，蓝牙跨页续连的修复版）。重点验：
   ① **换页无痕**：连上魔方后在 Analyzer / Cross / Formula / Music / Trainer 之间来回跳，
      新页面应当**从头到尾只显示「已连接」**——不该闪「未连接」、不该有「已恢复上次的连接」

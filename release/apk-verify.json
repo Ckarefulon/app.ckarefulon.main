@@ -1,7 +1,7 @@
 {
-  "apk": "Ckarefulon-1.0.1-139-release.apk",
-  "bytes": 5221157,
-  "sha256": "fe30f984ba33caab93c8adc3ea94d3c2be4eb71f06b2dd953a8d03777cebafd3",
+  "apk": "Ckarefulon-1.1.0-141-release.apk",
+  "bytes": 5223226,
+  "sha256": "cb9d990275ad04453100099d66b079f0646530f6e7b6e0ac0f2fa4417427d743",
   "signer": {
     "verified": true,
     "schemes": [
@@ -13,8 +13,8 @@
   },
   "info": {
     "package": "app.ckarefulon.main",
-    "versionCode": "139",
-    "versionName": "1.0.1",
+    "versionCode": "141",
+    "versionName": "1.1.0",
     "minSdk": "24",
     "targetSdk": "36",
     "label": "Ckarefulon",
@@ -57,11 +57,11 @@
       "ok": true
     },
     {
-      "name": "versionName = 1.0.1",
+      "name": "versionName = 1.1.0",
       "ok": true
     },
     {
-      "name": "versionCode = 139",
+      "name": "versionCode = 141",
       "ok": true
     },
     {
@@ -101,17 +101,21 @@
       "ok": true
     },
     {
-      "name": "壳网页代码与当前构建一致",
-      "ok": true
+      "name": "壳网页代码与当前构建一致（旧版：sw.js、ckapp/ck-app.js、ckapp/ck-site.js）",
+      "ok": false
     }
   ],
   "shell": {
     "files": 9,
-    "bytes": 384029
+    "bytes": 391523
   },
   "freshness": {
     "config": true,
-    "staleFiles": []
+    "staleFiles": [
+      "sw.js",
+      "ckapp/ck-app.js",
+      "ckapp/ck-site.js"
+    ]
   },
-  "verifiedAt": "2026-11-30T15:13:10.156Z"
+  "verifiedAt": "2026-12-01T00:12:00.485Z"
 }
